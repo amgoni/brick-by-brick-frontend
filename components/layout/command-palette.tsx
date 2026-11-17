@@ -4,11 +4,14 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ClipboardPen,
   Forklift,
+  Handshake,
   HardHat,
   LoaderCircle,
   Package,
   Plus,
   Receipt,
+  Smartphone,
+  Truck,
   User,
   X,
   type LucideIcon,
@@ -36,13 +39,18 @@ import { useUiStore } from "@/store/ui.store";
 /** Each opens its form where there is one, and its section until then. */
 const CREATE_ACTIONS: { label: string; icon: LucideIcon; href?: string; run?: () => void }[] = [
   { label: "New invoice", href: "/invoices/new", icon: Receipt },
-  { label: "New project", href: "/projects", icon: HardHat },
+  {
+    label: "New project",
+    icon: HardHat,
+    run: () => useUiStore.getState().setNewProjectOpen(true),
+  },
   {
     label: "New purchase order",
     icon: Package,
     run: () => useUiStore.getState().openPurchaseOrder(),
   },
-  { label: "New daily site report", href: "/projects", icon: ClipboardPen },
+  { label: "New daily site report", href: "/field/report", icon: ClipboardPen },
+  { label: "Field app: today on site", href: "/field", icon: Smartphone },
 ];
 
 // A result opens its own page where there is one, and its section until then.
@@ -52,7 +60,9 @@ const RECORDS: Record<
 > = {
   project: { label: "Project", href: (id) => projectHref(id), icon: HardHat },
   invoice: { label: "Invoice", href: (id) => `/invoices?invoice=${id}`, icon: Receipt },
-  equipment: { label: "Equipment", href: () => "/equipment", icon: Forklift },
+  client: { label: "Client", href: (id) => `/clients?client=${id}`, icon: Handshake },
+  supplier: { label: "Supplier", href: (id) => `/suppliers?supplier=${id}`, icon: Truck },
+  equipment: { label: "Equipment", href: (id) => `/equipment?equipment=${id}`, icon: Forklift },
   stock_item: { label: "Stock item", href: () => "/inventory", icon: Package },
   person: { label: "Person", href: () => "/staff", icon: User },
 };

@@ -14,12 +14,14 @@ type Options = Pick<ApiRequest, "signal">;
 
 export interface ListInvoicesParams {
   status?: InvoiceStatus;
+  /** One client's invoices only: their statement. */
+  clientId?: string;
   /** The `nextCursor` of the page before; leave it out for the first page. */
   cursor?: string;
   limit?: number;
 }
 
-/** GET /invoices?status=&cursor=&limit= : one page, newest first. */
+/** GET /invoices?status=&clientId=&cursor=&limit= : one page, newest first. */
 export function listInvoices(params: ListInvoicesParams = {}, options?: Options) {
   return apiFetch<Page<Invoice>>("/invoices", { ...options, query: { ...params } });
 }
@@ -53,6 +55,11 @@ export function updateInvoice(id: string, input: InvoiceInput) {
     method: "PUT",
     body: input,
   });
+}
+
+/** DELETE /invoices/:id → 204. Drafts only: 409 once it's been sent. */
+export function discardInvoice(id: string) {
+  return apiFetch<void>(`/invoices/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 /** POST /invoices/:id/send → the invoice, sent. 409 if it already was. */

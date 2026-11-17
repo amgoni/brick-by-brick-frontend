@@ -36,10 +36,12 @@ interface ColumnChartProps {
   /** Axis labels: "800". */
   formatTick?: (value: number) => string;
   "aria-label": string;
+  /** Height of the bars' area in px: 180 on a card, less in a side panel. */
+  plotHeight?: number;
   className?: string;
 }
 
-const PLOT_HEIGHT = 180;
+const PLOT_HEIGHT = 180; // by default
 const TOP_PADDING = 8; // room for the top tick's label
 const AXIS_BAND = 28; // the column labels underneath
 
@@ -63,6 +65,7 @@ export function ColumnChart({
   formatValue,
   formatTick = String,
   "aria-label": ariaLabel,
+  plotHeight = PLOT_HEIGHT,
   className,
 }: ColumnChartProps) {
   const max = Math.max(0, ...data.flatMap((datum) => Object.values(datum.values)));
@@ -73,12 +76,12 @@ export function ColumnChart({
     <div
       data-slot="column-chart"
       className={cn("relative", className)}
-      style={{ height: TOP_PADDING + PLOT_HEIGHT + AXIS_BAND }}
+      style={{ height: TOP_PADDING + plotHeight + AXIS_BAND }}
     >
       <div
         aria-hidden="true"
         className="absolute inset-x-0"
-        style={{ top: TOP_PADDING, height: PLOT_HEIGHT }}
+        style={{ top: TOP_PADDING, height: plotHeight }}
       >
         {ticks.map((tick) => (
           <div
@@ -115,11 +118,13 @@ export function ColumnChart({
             onPointerEnter={(event) => {
               if (event.pointerType === "mouse") onSelectedChange(datum.key);
             }}
+            // Arrow keys move focus (Radix's roving focus); the readout follows it.
+            onFocus={() => onSelectedChange(datum.key)}
             className="group flex min-w-0 flex-1 flex-col items-center gap-2 rounded-md text-ink-3 data-[state=on]:text-ink"
           >
             <span
               className="flex w-full items-end justify-center gap-0.5 rounded-t-md px-1 transition-colors group-data-[state=on]:bg-hover"
-              style={{ height: PLOT_HEIGHT }}
+              style={{ height: plotHeight }}
             >
               {series.map((s) => (
                 <span

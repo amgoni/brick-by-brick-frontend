@@ -2,14 +2,20 @@ import { apiFetch, type ApiRequest } from "@/lib/api/client";
 import type {
   BudgetLine,
   Decision,
+  IssueInput,
   Milestone,
   Project,
   ProjectDetail,
+  ProjectInput,
   ProjectIssue,
   ProjectPhase,
   ProjectStatus,
   ProjectTeam,
+  SiteDetailsInput,
   SiteReport,
+  SiteReportInput,
+  Subcontractor,
+  SubcontractorInput,
   VariationOrder,
 } from "@/lib/api/types";
 
@@ -87,4 +93,46 @@ export function decideVariationOrder(id: string, decision: Decision) {
   return apiFetch<VariationOrder>(`/variation-orders/${encodeURIComponent(id)}/${decision}`, {
     method: "POST",
   });
+}
+
+/** POST /projects → 201 with the new project, in planning. 409 if the code is taken. */
+export function createProject(input: ProjectInput) {
+  return apiFetch<ProjectDetail>("/projects", { method: "POST", body: input });
+}
+
+/** PUT /projects/:id/site → the project, with its site details replaced. */
+export function updateSiteDetails(id: string, input: SiteDetailsInput) {
+  return apiFetch<ProjectDetail>(`/projects/${encodeURIComponent(id)}/site`, {
+    method: "PUT",
+    body: input,
+  });
+}
+
+/** POST /projects/:id/issues → 201 with the issue. */
+export function logIssue(id: string, input: IssueInput) {
+  return apiFetch<ProjectIssue>(`/projects/${encodeURIComponent(id)}/issues`, {
+    method: "POST",
+    body: input,
+  });
+}
+
+/** POST /projects/:id/issues/:issueId/resolve → 204; it leaves the open list. */
+export function resolveIssue(id: string, issueId: string) {
+  return apiFetch<void>(
+    `/projects/${encodeURIComponent(id)}/issues/${encodeURIComponent(issueId)}/resolve`,
+    { method: "POST" },
+  );
+}
+
+/** POST /projects/:id/subcontractors → 201. 409 if they're already on the project. */
+export function addSubcontractor(id: string, input: SubcontractorInput) {
+  return apiFetch<Subcontractor>(`/projects/${encodeURIComponent(id)}/subcontractors`, {
+    method: "POST",
+    body: input,
+  });
+}
+
+/** POST /site-reports → 201 with the report. */
+export function fileSiteReport(input: SiteReportInput) {
+  return apiFetch<SiteReport>("/site-reports", { method: "POST", body: input });
 }

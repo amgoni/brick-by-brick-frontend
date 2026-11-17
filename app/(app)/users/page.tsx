@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { SectionPlaceholder } from "@/components/layout/section-placeholder";
+import { RolesEditor } from "@/components/access/roles-editor";
 
-export const metadata: Metadata = { title: "Users & roles" };
+export const metadata: Metadata = { title: "Roles & permissions" };
 
-export default function UsersPage() {
-  return <SectionPlaceholder href="/users" />;
+export default function RolesPage() {
+  return <RolesEditor />;
 }

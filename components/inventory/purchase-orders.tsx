@@ -15,6 +15,7 @@ import {
   ORDER_STATUS,
   unitDecimals,
 } from "@/components/inventory/inventory-status";
+import { ReceiveDelivery } from "@/components/inventory/receive-delivery";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -104,11 +105,14 @@ function OrderList() {
                 <span className="text-ink-2">To {order.deliverTo.name}</span>
                 <span className="font-medium tabular-nums">{amount(order.total)}</span>
               </div>
-              {order.status === "awaiting_approval" && (
-                <div className="mt-1.5 flex justify-end">
-                  <OrderDecision order={order} />
-                </div>
-              )}
+              {/*
+               * Always rendered (and hidden when empty): approving or receiving
+               * changes the status, and the action has to stay mounted to say so.
+               */}
+              <div className="mt-1.5 flex justify-end gap-2 empty:hidden">
+                <OrderDecision order={order} />
+                <ReceiveDelivery order={order} />
+              </div>
             </li>
           );
         })}
@@ -146,11 +150,12 @@ function OrderList() {
                 <TableCell numeric className="font-medium">
                   {amount(order.total)}
                 </TableCell>
-                {/* Waiting orders get their decision under the badge: no column to spare. */}
+                {/* Actions go under the badge: there's no column to spare. */}
                 <TableCell className="py-2.5">
                   <div className="flex flex-col items-start gap-2">
                     <Badge tone={status.tone}>{status.label}</Badge>
                     <OrderDecision order={order} />
+                    <ReceiveDelivery order={order} />
                   </div>
                 </TableCell>
               </TableRow>

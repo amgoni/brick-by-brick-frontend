@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { SectionPlaceholder } from "@/components/layout/section-placeholder";
+import { ReportView } from "@/components/reports/report-view";
 
-export const metadata: Metadata = { title: "Reports" };
+export const metadata: Metadata = { title: "Budget vs actual" };
 
-export default function ReportsPage() {
-  return <SectionPlaceholder href="/reports" />;
+export default function BudgetVsActualPage() {
+  return <ReportView reportKey="budget-vs-actual" />;
 }

@@ -92,7 +92,13 @@ export function InvoiceDocument({
       <header className="flex items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1.5">
           <span className="flex items-center gap-2 text-base font-semibold">
-            <LogoMark className="size-5.5" />
+            {company.logo ? (
+              // The company's own logo, from Settings (a data URL until there's file storage).
+              // eslint-disable-next-line @next/next/no-img-element -- a data URL: nothing for next/image to optimise
+              <img src={company.logo} alt="" className="h-7 w-auto max-w-24 object-contain" />
+            ) : (
+              <LogoMark className="size-5.5" />
+            )}
             {company.legalName ?? company.tradingName}
           </span>
           {companyLine.length > 0 && (

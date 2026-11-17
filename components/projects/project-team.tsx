@@ -3,6 +3,7 @@
 import { Building2, Users } from "lucide-react";
 import Link from "next/link";
 import { QueryBoundary } from "@/components/data/query-boundary";
+import { AddSubcontractor } from "@/components/projects/project-forms";
 import { useProjectId } from "@/components/projects/project-link";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +19,6 @@ import {
   ListItemTitle,
 } from "@/components/ui/list";
 import { ListSkeleton } from "@/components/ui/skeleton";
-import { toast } from "@/components/ui/toast";
 import { formatMoneyCompact, formatNumber } from "@/lib/format";
 import { useProjectTeam } from "@/lib/queries/projects";
 import { getInitials } from "@/lib/utils";
@@ -47,12 +47,7 @@ export function ProjectTeam() {
           <CardTitle>Subcontractors</CardTitle>
           <CardDescription>Crew numbers from today&apos;s gate log</CardDescription>
           <CardAction>
-            <Button
-              size="sm"
-              onClick={() => toast("Adding subcontractors comes with the Suppliers module.")}
-            >
-              Add
-            </Button>
+            <AddSubcontractor />
           </CardAction>
         </CardHeader>
         <QueryBoundary fallback={<ListSkeleton rows={2} />}>

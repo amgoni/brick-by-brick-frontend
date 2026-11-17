@@ -152,7 +152,7 @@ function describeAttention(item: AttentionItem, now: Date): AttentionView {
         tone: "warning",
         title: `${item.equipment.name} service due`,
         description: `${item.equipment.code} · ${item.service} ${formatRelativeDay(item.dueDate, now)}`,
-        action: { label: "Schedule", href: "/equipment" },
+        action: { label: "Schedule", href: `/equipment?equipment=${item.equipment.id}` },
       };
     case "certifications_expiring":
       return {

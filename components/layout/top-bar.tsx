@@ -22,7 +22,7 @@ export function TopBar() {
   const isMac = useIsMac();
 
   return (
-    <header className="sticky top-0 z-30 flex h-15 shrink-0 items-center gap-1 border-b border-line bg-surface px-2 md:h-16 md:gap-3 md:px-8">
+    <header className="sticky top-0 z-30 flex h-15 shrink-0 items-center gap-1 border-b border-line bg-surface px-2 md:h-16 md:gap-3 md:px-8 print:hidden">
       <MobileNav />
       <Link
         href="/"

@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { SectionPlaceholder } from "@/components/layout/section-placeholder";
+import { SupplierDirectory } from "@/components/suppliers/supplier-directory";
 
 export const metadata: Metadata = { title: "Suppliers" };
 
 export default function SuppliersPage() {
-  return <SectionPlaceholder href="/suppliers" />;
+  return <SupplierDirectory />;
 }

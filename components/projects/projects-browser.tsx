@@ -44,6 +44,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
+import { useUiStore } from "@/store/ui.store";
 import { useStoredState } from "@/hooks/use-stored-state";
 import type { Project, ProjectStatus } from "@/lib/api/types";
 import { cn } from "@/lib/cn";
@@ -130,10 +131,7 @@ export function ProjectsBrowser() {
             <QueryBoundary fallback={<ExportButton disabled />} errorFallback={() => null}>
               <ExportProjects filters={filters} />
             </QueryBoundary>
-            <Button
-              variant="primary"
-              onClick={() => toast("The new-project form is on the build list.")}
-            >
+            <Button variant="primary" onClick={() => useUiStore.getState().setNewProjectOpen(true)}>
               <Plus />
               New project
             </Button>

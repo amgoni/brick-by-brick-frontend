@@ -7,19 +7,19 @@ import { Count } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { TabNav, TabNavLink } from "@/components/ui/tabs";
-import { toast } from "@/components/ui/toast";
 import { useMaterialRequests, usePurchaseOrders } from "@/lib/queries/inventory";
 import { useUiStore } from "@/store/ui.store";
 
 export function InventoryHeader() {
   const openPurchaseOrder = useUiStore((state) => state.openPurchaseOrder);
+  const openTransfer = useUiStore((state) => state.openTransfer);
   return (
     <PageHeader
       title="Inventory"
       description="Stock across the central yard and every site store. Requests from site land here for approval."
       actions={
         <>
-          <Button onClick={() => toast("Stock transfers are on the build list.")}>
+          <Button onClick={() => openTransfer()}>
             <ArrowLeftRight />
             Transfer stock
           </Button>

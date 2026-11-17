@@ -26,6 +26,12 @@ export function shiftDay(day: string, offset: number): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + offset * DAY_MS).toISOString().slice(0, 10);
 }
 
+/** The first `weekday` (0 Sunday … 6 Saturday) after the day `day`: never `day` itself. */
+export function nextWeekday(day: string, weekday: number): string {
+  const current = new Date(`${day}T00:00:00Z`).getUTCDay();
+  return shiftDay(day, (weekday - current + 7) % 7 || 7);
+}
+
 /** Whole days from one "YYYY-MM-DD" to another. */
 export function dayDiff(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
@@ -37,4 +43,10 @@ export function lagosMonth(now: Date, offset = 0): string {
   const year = Number(today.slice(0, 4));
   const month = Number(today.slice(5, 7));
   return new Date(Date.UTC(year, month - 1 + offset, 1)).toISOString().slice(0, 7);
+}
+
+/** The Monday on or before the day `day`: the start of its week. */
+export function mondayOf(day: string): string {
+  const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
+  return shiftDay(day, -((weekday + 6) % 7));
 }

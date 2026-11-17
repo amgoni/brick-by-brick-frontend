@@ -103,6 +103,14 @@ export function formatPercent(ratio: number, { decimals = 0 }: { decimals?: numb
   return numberFormat({ style: "percent", maximumFractionDigits: decimals }).format(ratio);
 }
 
+/** 640 KB · 4.2 MB · 1.1 GB: decimal units, as file browsers show them. */
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1_000) return `${formatNumber(bytes)} B`;
+  if (bytes < 1_000_000) return `${formatNumber(Math.round(bytes / 1_000))} KB`;
+  if (bytes < 1_000_000_000) return `${formatNumber(bytes / 1_000_000, { decimals: 1 })} MB`;
+  return `${formatNumber(bytes / 1_000_000_000, { decimals: 1 })} GB`;
+}
+
 /** 1 invoice · 3 invoices · `formatCount(2, "person", "people")` → 2 people */
 export function formatCount(count: number, singular: string, plural = `${singular}s`): string {
   return `${formatNumber(count)} ${count === 1 ? singular : plural}`;
@@ -181,6 +189,16 @@ function calendarDay(input: DateInput): number {
  */
 export function toISODate(input: DateInput): string {
   return new Date(calendarDay(input) * MS_PER_DAY).toISOString().slice(0, 10);
+}
+
+/** The Lagos time of day as "06:41", on a 24-hour clock: for files and time inputs, like `toISODate`. */
+export function toLagosTime(input: DateInput): string {
+  const parts = dateFormat({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(
+    toDate(input),
+  );
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? "00";
+  return `${part("hour")}:${part("minute")}`;
 }
 
 /**

@@ -14,10 +14,18 @@ run on a stand-in API inside this app that serves data in the same shape.
 - **Built:** the dashboard; Projects & sites (the project list, and a page per project with
   overview, schedule, daily reports, budget and team); Inventory (stock on hand, material
   requests, purchase orders with a new-order form, and stock movements); Invoices (the list,
-  payments and reminders, the invoice builder, and a print page that saves as a PDF).
-- **Placeholder pages:** suppliers, equipment, staff, reports, properties, clients, documents,
-  users and roles, settings.
-- **Not started:** sign-in, and the mobile field app.
+  payments and reminders, the invoice builder, and a print page that saves as a PDF); Suppliers
+  (the directory, quote requests compared and awarded, and supplier bills matched to their
+  orders before they're paid); Equipment (the register of owned and hired plant, services,
+  moves, fuel and hours, and a maintenance log); Staff (the directory, attendance today,
+  timesheets to approve, and certifications to renew); Properties (stacking plans, reservations
+  and sales); Clients (the directory with each client's timeline, import from CSV, and the
+  sales pipeline); Reports (five reports with charts, CSV, print and email schedules);
+  Documents (folders, revisions by code, approval); Users & roles (the permission grid, users,
+  the audit log); Settings (company profile, finance defaults, notifications, security).
+- **The field app**, at `/field`: Today on site, the daily report, and every approval in one
+  queue, for phones.
+- Sign-in is a stand-in page until the backend has sessions.
 
 The designs are a Claude Design export kept locally in `notes/`, which isn't in the repository.
 

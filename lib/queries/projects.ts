@@ -1,6 +1,9 @@
 import { queryOptions, useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import {
+  addSubcontractor,
+  createProject,
   decideVariationOrder,
+  fileSiteReport,
   getProject,
   getProjectBudget,
   getProjectTeam,
@@ -10,13 +13,23 @@ import {
   listProjects,
   listSiteReports,
   listVariationOrders,
+  logIssue,
+  resolveIssue,
+  updateSiteDetails,
   type ListMilestonesParams,
   type ListProjectsParams,
   type ListSiteReportsParams,
   type ListVariationOrdersParams,
 } from "@/lib/api/projects";
-import type { Decision, VariationOrder } from "@/lib/api/types";
-import { refreshApprovalCounts } from "@/lib/queries/dashboard";
+import type {
+  Decision,
+  IssueInput,
+  ProjectIssue,
+  SiteDetailsInput,
+  SubcontractorInput,
+  VariationOrder,
+} from "@/lib/api/types";
+import { dashboardQueries, refreshApprovalCounts } from "@/lib/queries/dashboard";
 
 /**
  * Keys nest, so one call can invalidate a whole family:
@@ -126,5 +139,82 @@ export function useDecideVariationOrder() {
         queryClient.invalidateQueries({ queryKey: projectQueries.variationOrderLists() }),
         refreshApprovalCounts(queryClient),
       ]),
+  });
+}
+
+/**
+ * A new project. It goes into the cache under its own id (so its page opens
+ * at once), and the lists refetch to take it in.
+ */
+/** Lets the new project drawer ask whether one is being created right now. */
+export const CREATE_PROJECT = ["projects", "create"];
+
+export function useCreateProject() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: CREATE_PROJECT,
+    mutationFn: createProject,
+    onSuccess: (project) => {
+      queryClient.setQueryData(projectQueries.detail(project.id).queryKey, project);
+      void queryClient.invalidateQueries({ queryKey: [...projectQueries.all(), "list"] });
+      void queryClient.invalidateQueries({ queryKey: dashboardQueries.all() });
+    },
+  });
+}
+
+export function useUpdateSiteDetails(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: SiteDetailsInput) => updateSiteDetails(id, input),
+    onSuccess: (project) => queryClient.setQueryData(projectQueries.detail(id).queryKey, project),
+  });
+}
+
+/** Log an issue; it joins the open list straight away, and the list refetches in its order. */
+export function useLogIssue(id: string) {
+  const queryClient = useQueryClient();
+  const key = projectQueries.issues(id).queryKey;
+  return useMutation({
+    mutationFn: (input: IssueInput) => logIssue(id, input),
+    onSuccess: (issue) =>
+      queryClient.setQueryData<ProjectIssue[]>(key, (list) => list && [issue, ...list]),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+  });
+}
+
+/** Resolve an issue. Low stakes and easy to log again, so it leaves the list at once. */
+export function useResolveIssue(id: string) {
+  const queryClient = useQueryClient();
+  const key = projectQueries.issues(id).queryKey;
+  return useMutation({
+    mutationFn: (issueId: string) => resolveIssue(id, issueId),
+    onMutate: async (issueId) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const before = queryClient.getQueryData<ProjectIssue[]>(key);
+      queryClient.setQueryData<ProjectIssue[]>(key, (list) =>
+        list?.filter((issue) => issue.id !== issueId),
+      );
+      return { before };
+    },
+    onError: (_error, _issueId, context) => queryClient.setQueryData(key, context?.before),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+  });
+}
+
+export function useAddSubcontractor(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: SubcontractorInput) => addSubcontractor(id, input),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: projectQueries.team(id).queryKey }),
+  });
+}
+
+/** File the day's report: the project's reports, the dashboard's latest, refetch. */
+export function useFileSiteReport() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: fileSiteReport,
+    // A report from the field can move phases on and log an incident as an issue: refetch the project.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: projectQueries.all() }),
   });
 }

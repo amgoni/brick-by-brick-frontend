@@ -1,7 +1,9 @@
-import type { ApprovalKind, AttentionItem, DashboardSummary, UnitStatus } from "@/lib/api/types";
+import type { ApprovalKind, AttentionItem, DashboardSummary } from "@/lib/api/types";
+import { isServiceDue } from "../equipment";
+import { unitCounts } from "../properties";
 import type { Router } from "../router";
 import { balanceOf, dueOn } from "../invoicing";
-import type { Db } from "../seed";
+import type { CertificationRecord, Db } from "../seed";
 import { lagosDay } from "../time";
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
@@ -13,7 +15,7 @@ const sum = (values: number[]) => values.reduce((total, value) => total + value,
 export function pendingApprovals(db: Db): Record<ApprovalKind, number> {
   return {
     material_request: db.materialRequests.filter((request) => request.status === "pending").length,
-    timesheet: db.timesheets.length,
+    timesheet: db.timesheets.filter((timesheet) => timesheet.status === "pending").length,
     purchase_order: db.purchaseOrders.filter((order) => order.status === "awaiting_approval")
       .length,
     variation_order: db.variationOrders.filter((order) => order.status === "pending").length,
@@ -63,7 +65,7 @@ export function registerDashboardRoutes(router: Router) {
     }
 
     const serviceDue = db.equipment
-      .filter((item) => item.nextService && item.nextService.dueOn <= lagosDay(now, 3))
+      .filter((item) => isServiceDue(item, now))
       .sort((a, b) => a.nextService!.dueOn.localeCompare(b.nextService!.dueOn))[0];
     if (serviceDue?.nextService) {
       attention.push({
@@ -76,7 +78,10 @@ export function registerDashboardRoutes(router: Router) {
     }
 
     const expiring = db.certifications
-      .filter((cert) => cert.expiresOn >= today && cert.expiresOn <= lagosDay(now, 21))
+      .filter(
+        (cert): cert is CertificationRecord & { expiresOn: string } =>
+          cert.expiresOn !== null && cert.expiresOn >= today && cert.expiresOn <= lagosDay(now, 21),
+      )
       .sort((a, b) => a.expiresOn.localeCompare(b.expiresOn));
     const latest = expiring.at(-1);
     if (latest) {
@@ -89,12 +94,7 @@ export function registerDashboardRoutes(router: Router) {
       });
     }
 
-    const units: Record<UnitStatus, number> = { sold: 0, reserved: 0, leased: 0, available: 0 };
-    for (const development of db.developments) {
-      for (const status of Object.keys(units) as UnitStatus[]) {
-        units[status] += development.units[status];
-      }
-    }
+    const units = unitCounts(db.units);
 
     return {
       sites: {

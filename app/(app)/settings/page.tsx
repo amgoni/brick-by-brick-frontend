@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { SectionPlaceholder } from "@/components/layout/section-placeholder";
+import { CompanySettings } from "@/components/settings/settings-sections";
 
-export const metadata: Metadata = { title: "Settings" };
+export const metadata: Metadata = { title: "Company profile" };
 
-export default function SettingsPage() {
-  return <SectionPlaceholder href="/settings" />;
+export default function CompanyProfilePage() {
+  return <CompanySettings />;
 }

@@ -1,7 +1,8 @@
 "use client";
 
-import { CircleUser, LogOut, Monitor, Moon, Settings, Sun } from "lucide-react";
+import { CircleUser, LogOut, Monitor, Moon, Settings, Smartphone, Sun } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { QueryBoundary } from "@/components/data/query-boundary";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -16,8 +17,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { toast } from "@/components/ui/toast";
 import { useTheme } from "@/hooks/use-theme";
+import { useSignOut } from "@/lib/queries/auth";
 import { useCurrentUser } from "@/lib/queries/me";
 import { THEME_PREFERENCES, type ThemePreference } from "@/lib/theme";
 
@@ -52,8 +53,10 @@ const THEME_OPTIONS: Record<ThemePreference, { label: string; icon: typeof Sun }
 };
 
 function AccountMenu() {
+  const router = useRouter();
   const { data: user } = useCurrentUser();
   const { preference, setTheme } = useTheme();
+  const signOut = useSignOut();
 
   return (
     <DropdownMenu>
@@ -82,6 +85,12 @@ function AccountMenu() {
             Settings
           </Link>
         </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href="/field">
+            <Smartphone />
+            Field app
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         {/* Here as well as in the top bar, where the toggle is hidden on phones. */}
         <DropdownMenuLabel>Theme</DropdownMenuLabel>
@@ -100,7 +109,13 @@ function AccountMenu() {
           })}
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => toast("Signing in and out arrives with the backend.")}>
+        <DropdownMenuItem
+          onSelect={() =>
+            signOut.mutate(undefined, {
+              onSettled: () => router.push("/sign-in"),
+            })
+          }
+        >
           <LogOut />
           Sign out
         </DropdownMenuItem>

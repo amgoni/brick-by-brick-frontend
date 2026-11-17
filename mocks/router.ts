@@ -71,6 +71,21 @@ export function isISODate(value: unknown): value is string {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+/** Required text, trimmed, within a length; a 400 that names the field otherwise. */
+export function requiredText(value: unknown, label: string, max: number): string {
+  if (typeof value !== "string" || !value.trim()) invalid(`Enter ${label}.`);
+  if (value.trim().length > max) invalid(`Keep ${label} to ${max} characters.`);
+  return value.trim();
+}
+
+/** Optional text: absent or blank is null; too long is a 400. */
+export function optionalText(value: unknown, label: string, max: number): string | null {
+  if (value === undefined) return null;
+  if (typeof value !== "string") invalid(`${label} must be text.`);
+  if (value.trim().length > max) invalid(`Keep ${label.toLowerCase()} to ${max} characters.`);
+  return value.trim() || null;
+}
+
 interface Route {
   method: Method;
   pattern: RegExp;

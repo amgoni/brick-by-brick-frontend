@@ -1,11 +1,12 @@
 "use client";
 
-import { ClipboardList } from "lucide-react";
+import { ClipboardList, Send } from "lucide-react";
 import { DecisionButtons, decided, toastDecisionFailed } from "@/components/approvals/decision";
 import { QueryBoundary } from "@/components/data/query-boundary";
 import { formatQuantity, REQUEST_STATUS } from "@/components/inventory/inventory-status";
 import { ProjectLink } from "@/components/projects/project-link";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { TableSkeleton } from "@/components/ui/skeleton";
@@ -21,8 +22,13 @@ import { toast } from "@/components/ui/toast";
 import type { MaterialRequest } from "@/lib/api/types";
 import { cn } from "@/lib/cn";
 import { daysBetween, formatDate, formatDateTime, formatRelativeDay } from "@/lib/format";
-import { useDecideMaterialRequest, useMaterialRequests } from "@/lib/queries/inventory";
+import {
+  useDecideMaterialRequest,
+  useLocations,
+  useMaterialRequests,
+} from "@/lib/queries/inventory";
 import { capitalize } from "@/lib/utils";
+import { useUiStore } from "@/store/ui.store";
 
 /**
  * The Requests tab: what sites have asked for, waiting ones first. A request
@@ -155,8 +161,41 @@ function NeededBy({
   );
 }
 
+/**
+ * An approved request is sent from a store that has the stock, with the
+ * transfer drawer filled in: the item, the request's site store, the quantity.
+ */
+function useSendRequest() {
+  const openTransfer = useUiStore((state) => state.openTransfer);
+  const { data: locations } = useLocations();
+  return (request: MaterialRequest) =>
+    openTransfer({
+      itemId: request.item.id,
+      toId: locations.find((location) => location.project?.id === request.project.id)?.id,
+      quantity: request.quantity,
+      materialRequestId: request.id,
+    });
+}
+
 function RequestDecision({ request }: { request: MaterialRequest }) {
   const decide = useDecideMaterialRequest();
+  const send = useSendRequest();
+
+  if (request.status === "approved") {
+    return request.transfer ? (
+      <Badge tone="success" title={`${request.transfer.code} from ${request.transfer.from.name}`}>
+        Sent · {request.transfer.code}
+      </Badge>
+    ) : (
+      <div className="flex items-center gap-2">
+        <Badge tone="info">Approved</Badge>
+        <Button size="sm" onClick={() => send(request)}>
+          <Send />
+          Send
+        </Button>
+      </div>
+    );
+  }
 
   if (request.status !== "pending") {
     const status = REQUEST_STATUS[request.status];
@@ -180,6 +219,9 @@ function RequestDecision({ request }: { request: MaterialRequest }) {
             onSuccess: (updated) =>
               toast.success(`${updated.code} ${decided(decision)}`, {
                 description: `${describe(updated)} for ${updated.project.name}`,
+                ...(decision === "approve" && {
+                  action: { label: "Send now", onClick: () => send(updated) },
+                }),
               }),
             onError: (error) => toastDecisionFailed(request.code, decision, error),
           },

@@ -59,11 +59,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { useUrlParam } from "@/hooks/use-url-param";
 import { ApiError } from "@/lib/api/client";
 import type { Client, InvoiceDetail, InvoicingSettings, Project } from "@/lib/api/types";
 import { formatDate, formatMoney, formatTime, toISODate } from "@/lib/format";
 import { clientQueries } from "@/lib/queries/clients";
-import { invoiceQueries, useSaveInvoice, useSendInvoice } from "@/lib/queries/invoices";
+import {
+  invoiceQueries,
+  useDiscardInvoice,
+  useSaveInvoice,
+  useSendInvoice,
+} from "@/lib/queries/invoices";
 import { projectQueries } from "@/lib/queries/projects";
 import { parseNumber } from "@/lib/utils";
 
@@ -170,13 +176,16 @@ function NewInvoice() {
   // The page stays mounted after it's left (see AGENTS.md), so once an invoice
   // is created the form starts over for the next one.
   const [round, setRound] = useState(0);
+  // From a client's page or a unit's ("Invoice next instalment"): start on that client.
+  const [startClientId] = useUrlParam("client");
   return (
     <BuilderForm
-      key={round}
+      key={`${round}:${startClientId ?? ""}`}
       invoice={null}
       clients={clients}
       projects={projects}
       settings={settings}
+      startClientId={startClientId}
       onCreated={() => setRound((current) => current + 1)}
     />
   );
@@ -244,18 +253,62 @@ interface BuilderFormProps {
   clients: Client[];
   projects: Project[];
   settings: InvoicingSettings;
+  /** For a new invoice: the client to start on (?client=). */
+  startClientId?: string | null;
   onCreated?: () => void;
 }
 
-function BuilderForm({ invoice, clients, projects, settings, onCreated }: BuilderFormProps) {
+/**
+ * Picking a client fills in what follows from it: where the invoice goes
+ * (unless someone typed another address), the project if there's only one,
+ * and the tax. A building contract carries VAT; a home sale carries neither
+ * VAT nor retention.
+ */
+function withClient(
+  current: InvoiceDraft,
+  clientId: string,
+  { clients, projects }: { clients: Client[]; projects: Project[] },
+): InvoiceDraft {
+  const previous = clients.find((entry) => entry.id === current.clientId);
+  const next = clients.find((entry) => entry.id === clientId);
+  const options = projectsFor(next, projects);
+  return {
+    ...current,
+    clientId,
+    sendTo:
+      !current.sendTo.trim() || current.sendTo === previous?.email
+        ? (next?.email ?? "")
+        : current.sendTo,
+    projectId: options.some((entry) => entry.id === current.projectId)
+      ? current.projectId
+      : options.length === 1
+        ? (options[0]?.id ?? "")
+        : "",
+    chargeVat: next?.kind !== "buyer",
+    retentionRate: next?.kind === "buyer" ? "0" : current.retentionRate,
+  };
+}
+
+function BuilderForm({
+  invoice,
+  clients,
+  projects,
+  settings,
+  startClientId,
+  onCreated,
+}: BuilderFormProps) {
   const router = useRouter();
   const save = useSaveInvoice();
   const sendInvoice = useSendInvoice();
   const today = toISODate(new Date());
 
-  const [draft, setDraft] = useState(() =>
-    invoice ? draftFromInvoice(invoice) : emptyDraft(settings, today),
-  );
+  const [draft, setDraft] = useState(() => {
+    if (invoice) return draftFromInvoice(invoice);
+    const empty = emptyDraft(settings, today);
+    return startClientId && clients.some((entry) => entry.id === startClientId)
+      ? withClient(empty, startClientId, { clients, projects })
+      : empty;
+  });
   // The draft as the server last saw it, to tell whether there's anything to save.
   const [baseline, setBaseline] = useState(draft);
   const [saved, setSaved] = useState(
@@ -316,31 +369,8 @@ function BuilderForm({ invoice, clients, projects, settings, onCreated }: Builde
       lines: current.lines.filter((line) => line.key !== key),
     }));
 
-  /*
-   * Picking a client fills in what follows from it: where the invoice goes
-   * (unless someone typed another address), the project if there's only one,
-   * and the tax. A building contract carries VAT; a home sale carries neither
-   * VAT nor retention.
-   */
   const chooseClient = (clientId: string) => {
-    const next = clients.find((entry) => entry.id === clientId);
-    const previous = client;
-    const options = projectsFor(next, projects);
-    setDraft((current) => ({
-      ...current,
-      clientId,
-      sendTo:
-        !current.sendTo.trim() || current.sendTo === previous?.email
-          ? (next?.email ?? "")
-          : current.sendTo,
-      projectId: options.some((entry) => entry.id === current.projectId)
-        ? current.projectId
-        : options.length === 1
-          ? (options[0]?.id ?? "")
-          : "",
-      chargeVat: next?.kind !== "buyer",
-      retentionRate: next?.kind === "buyer" ? "0" : current.retentionRate,
-    }));
+    setDraft((current) => withClient(current, clientId, { clients, projects }));
     setErrors((current) => ({ ...current, clientId: undefined, sendTo: undefined }));
   };
 
@@ -484,6 +514,7 @@ function BuilderForm({ invoice, clients, projects, settings, onCreated }: Builde
         description={subline}
         actions={
           <>
+            {saved && <DiscardDraft id={saved.id} number={saved.number} disabled={busy} />}
             <Button
               onClick={saveDraft}
               loading={save.isPending && !confirming}
@@ -857,6 +888,66 @@ function BuilderForm({ invoice, clients, projects, settings, onCreated }: Builde
             <Button variant="primary" onClick={send} loading={busy}>
               {!busy && <Send />}
               Send invoice
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/** Throw the draft away, after asking. It can't be undone, and the number isn't reused. */
+function DiscardDraft({ id, number, disabled }: { id: string; number: string; disabled: boolean }) {
+  const router = useRouter();
+  const discard = useDiscardInvoice();
+  const [open, setOpen] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  // The page stays mounted when it's left; the dialog shouldn't be open on return.
+  useLayoutEffect(() => () => setOpen(false), []);
+
+  const confirm = () => {
+    setRefusal(null);
+    discard.mutate(id, {
+      onSuccess: () => {
+        setOpen(false);
+        toast.success(`${number} discarded`);
+        router.push("/invoices");
+      },
+      onError: (error) =>
+        setRefusal(error instanceof ApiError ? error.message : "It wasn't discarded. Try again."),
+    });
+  };
+
+  return (
+    <>
+      <Button variant="ghost" disabled={disabled} onClick={() => setOpen(true)}>
+        <Trash2 />
+        Discard
+      </Button>
+      <Dialog open={open} onOpenChange={(next) => !discard.isPending && setOpen(next)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Discard {number}?</DialogTitle>
+            <DialogDescription>
+              The draft is deleted. It was never sent, so the client has nothing.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody>
+            <p className="text-md text-ink-2">
+              This can&rsquo;t be undone, and {number} won&rsquo;t be used again.
+            </p>
+            {refusal && (
+              <Alert tone="danger" role="alert" title="It wasn't discarded">
+                {refusal}
+              </Alert>
+            )}
+          </DialogBody>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button disabled={discard.isPending}>Keep it</Button>
+            </DialogClose>
+            <Button variant="danger" loading={discard.isPending} onClick={confirm}>
+              Discard draft
             </Button>
           </DialogFooter>
         </DialogContent>

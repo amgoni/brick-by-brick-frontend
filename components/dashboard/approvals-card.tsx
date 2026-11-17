@@ -26,7 +26,7 @@ const APPROVALS: { kind: ApprovalKind; label: string; icon: LucideIcon; href: st
     icon: ClipboardList,
     href: "/inventory/requests",
   },
-  { kind: "timesheet", label: "Timesheets", icon: Clock, href: "/staff" },
+  { kind: "timesheet", label: "Timesheets", icon: Clock, href: "/staff/timesheets" },
   {
     kind: "purchase_order",
     label: "Purchase orders",

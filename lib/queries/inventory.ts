@@ -10,11 +10,13 @@ import {
   listStock,
   listStockItems,
   listStockMovements,
+  receiveDelivery,
+  transferStock,
   type ListStockMovementsParams,
   type ListStockParams,
 } from "@/lib/api/inventory";
-import type { Decision, MaterialRequest, PurchaseOrder } from "@/lib/api/types";
-import { refreshApprovalCounts } from "@/lib/queries/dashboard";
+import type { Decision, DeliveryInput, MaterialRequest, PurchaseOrder } from "@/lib/api/types";
+import { dashboardQueries, refreshApprovalCounts } from "@/lib/queries/dashboard";
 
 /** Lookups that change rarely (the catalogue, the stores, the rules) are kept fresh for longer. */
 const LOOKUP_STALE_TIME = 5 * 60_000;
@@ -138,6 +140,57 @@ export function useCreatePurchaseOrder() {
       Promise.all([
         queryClient.invalidateQueries({ queryKey: listKey }),
         refreshApprovalCounts(queryClient),
+      ]),
+  });
+}
+
+/**
+ * Everything stock moving can change: the stock levels, the movements, the
+ * dashboard's low-stock alert.
+ */
+function refreshStock(queryClient: ReturnType<typeof useQueryClient>) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: [...inventoryQueries.all(), "stock"] }),
+    queryClient.invalidateQueries({ queryKey: [...inventoryQueries.all(), "movements"] }),
+    queryClient.invalidateQueries({ queryKey: dashboardQueries.all() }),
+  ]);
+}
+
+/** Lets the transfer drawer ask whether a transfer is being sent right now. */
+export const TRANSFER_STOCK = ["inventory", "transfer-stock"];
+
+/** Send stock from one store to another; a sent material request shows as sent. */
+export function useTransferStock() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: TRANSFER_STOCK,
+    mutationFn: transferStock,
+    onSettled: () =>
+      Promise.all([
+        refreshStock(queryClient),
+        queryClient.invalidateQueries({ queryKey: inventoryQueries.materialRequests().queryKey }),
+      ]),
+  });
+}
+
+/**
+ * Receive a delivery against an order. Besides the stock, it can settle a
+ * supplier's bill that was waiting for the rest of the goods, and it changes
+ * the supplier's open orders: the suppliers' queries refetch too (by their
+ * key, to keep this file from importing theirs, which imports this).
+ */
+export function useReceiveDelivery() {
+  const queryClient = useQueryClient();
+  const listKey = inventoryQueries.purchaseOrders().queryKey;
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: DeliveryInput }) => receiveDelivery(id, input),
+    onSuccess: (order) =>
+      queryClient.setQueryData<PurchaseOrder[]>(listKey, (list) => replaceIn(list, order)),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: listKey }),
+        refreshStock(queryClient),
+        queryClient.invalidateQueries({ queryKey: ["suppliers"] }),
       ]),
   });
 }

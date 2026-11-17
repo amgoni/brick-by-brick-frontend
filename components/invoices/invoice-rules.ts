@@ -101,8 +101,8 @@ export function emptyDraft(settings: InvoicingSettings, today: string): InvoiceD
     issuedOn: today,
     paymentTermsDays: String(settings.defaultPaymentTermsDays),
     lines: [newLine()],
-    chargeVat: true,
-    retentionRate: "0",
+    chargeVat: settings.chargeVatByDefault,
+    retentionRate: String(settings.defaultRetentionRate),
     notes: "",
   };
 }

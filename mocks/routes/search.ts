@@ -42,12 +42,32 @@ export function registerSearchRoutes(router: Router) {
         },
         text: `${i.number} ${i.client.name} ${i.reference}`,
       })),
+      ...db.clients.map((c) => ({
+        result: {
+          kind: "client" as const,
+          id: c.id,
+          title: c.name,
+          subtitle: [c.kind === "buyer" ? "Property buyer" : "Contract client", c.contact]
+            .filter(Boolean)
+            .join(" · "),
+        },
+        text: `${c.name} ${c.contact ?? ""} ${c.email}`,
+      })),
+      ...db.suppliers.map((s) => ({
+        result: {
+          kind: "supplier" as const,
+          id: s.id,
+          title: s.name,
+          subtitle: [s.category, s.contact].filter(Boolean).join(" · "),
+        },
+        text: `${s.name} ${s.category} ${s.contact ?? ""}`,
+      })),
       ...db.equipment.map((e) => ({
         result: {
           kind: "equipment" as const,
           id: e.id,
           title: `${e.name} · ${e.code}`,
-          subtitle: e.location,
+          subtitle: e.location.name,
         },
         text: `${e.name} ${e.code}`,
       })),

@@ -1,16 +1,21 @@
 "use client";
 
 import { useIsMutating, useSuspenseQueries } from "@tanstack/react-query";
+import { Plus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { QueryBoundary } from "@/components/data/query-boundary";
 import { formatQuantity, unitDecimals } from "@/components/inventory/inventory-status";
 import {
+  hasDraftErrors,
+  LINE_LIMIT,
+  newOrderLine,
   NOTES_LIMIT,
   previewTotals,
   toPurchaseOrderInput,
   validatePurchaseOrder,
   type DraftErrors,
+  type OrderLineDraft,
   type PurchaseOrderDraft,
 } from "@/components/inventory/purchase-order-rules";
 import { Alert } from "@/components/ui/alert";
@@ -32,7 +37,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { ApiError } from "@/lib/api/client";
-import type { StockItem } from "@/lib/api/types";
+import type { StockItem, Supplier } from "@/lib/api/types";
 import { formatMoney, formatMoneyCompact, formatPercent, toISODate } from "@/lib/format";
 import {
   CREATE_PURCHASE_ORDER,
@@ -91,14 +96,26 @@ function byCategory<T extends { category: string }>(entries: T[]): [string, T[]]
   return [...groups];
 }
 
-function initialDraft(prefill: PurchaseOrderPrefill, items: StockItem[]): PurchaseOrderDraft {
+function initialDraft(
+  prefill: PurchaseOrderPrefill,
+  items: StockItem[],
+  suppliers: Supplier[],
+): PurchaseOrderDraft {
   const item = items.find((entry) => entry.id === prefill.itemId);
+  // A blocked supplier can't take orders, so it isn't filled in even when asked for.
+  const supplier = suppliers.find(
+    (entry) => entry.id === prefill.supplierId && entry.status !== "blocked",
+  );
   return {
-    supplierId: "",
+    supplierId: supplier?.id ?? "",
     deliverToId: prefill.deliverToId ?? "",
-    itemId: item?.id ?? "",
-    quantity: prefill.quantity ? String(prefill.quantity) : "",
-    unitPrice: item ? String(item.unitCost) : "",
+    lines: [
+      newOrderLine({
+        itemId: item?.id ?? "",
+        quantity: prefill.quantity ? String(prefill.quantity) : "",
+        unitPrice: item ? String(item.unitCost) : "",
+      }),
+    ],
     expectedDelivery: "",
     notes: "",
   };
@@ -124,41 +141,70 @@ function PurchaseOrderForm({ onDone }: { onDone: () => void }) {
   });
   const create = useCreatePurchaseOrder();
 
-  const [draft, setDraft] = useState(() => initialDraft(prefill, items));
+  const [draft, setDraft] = useState(() => initialDraft(prefill, items, suppliers));
   const [errors, setErrors] = useState<DraftErrors>({});
   const [refusal, setRefusal] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const today = toISODate(new Date());
 
-  const item = items.find((entry) => entry.id === draft.itemId);
-  const level = stock.find(
-    (entry) => entry.item.id === draft.itemId && entry.location.id === draft.deliverToId,
-  );
   const store = locations.find((entry) => entry.id === draft.deliverToId);
   const totals = previewTotals(draft, settings.vatRate);
   const needsApproval = totals !== null && totals.total > settings.approvalThreshold;
 
-  const update = <K extends keyof PurchaseOrderDraft>(key: K, value: PurchaseOrderDraft[K]) => {
+  const update = <K extends Exclude<keyof PurchaseOrderDraft, "lines">>(
+    key: K,
+    value: PurchaseOrderDraft[K],
+  ) => {
     setDraft((current) => ({ ...current, [key]: value }));
     // A field's message goes as soon as it's being fixed.
     setErrors((current) => (current[key] ? { ...current, [key]: undefined } : current));
   };
 
+  const updateLine = (key: string, changes: Partial<Omit<OrderLineDraft, "key">>) => {
+    setDraft((current) => ({
+      ...current,
+      lines: current.lines.map((line) => (line.key === key ? { ...line, ...changes } : line)),
+    }));
+    setErrors((current) => {
+      const lineErrors = current.lines?.[key];
+      if (!lineErrors) return current;
+      const cleared = Object.fromEntries(
+        Object.entries(lineErrors).filter(([field]) => !(field in changes)),
+      );
+      return { ...current, lines: { ...current.lines, [key]: cleared } };
+    });
+  };
+
   // Picking an item fills in the last price paid for it, unless a price of
   // someone's own is already there.
-  const chooseItem = (itemId: string) => {
+  const chooseItem = (line: OrderLineDraft, itemId: string) => {
     const next = items.find((entry) => entry.id === itemId);
-    const previous = items.find((entry) => entry.id === draft.itemId);
-    const priceIsDefault = draft.unitPrice === "" || draft.unitPrice === String(previous?.unitCost);
-    update("itemId", itemId);
-    if (next && priceIsDefault) update("unitPrice", String(next.unitCost));
+    const previous = items.find((entry) => entry.id === line.itemId);
+    const priceIsDefault = line.unitPrice === "" || line.unitPrice === String(previous?.unitCost);
+    updateLine(line.key, {
+      itemId,
+      ...(next && priceIsDefault && { unitPrice: String(next.unitCost) }),
+    });
   };
+
+  const addLine = () => {
+    const line = newOrderLine();
+    setDraft((current) => ({ ...current, lines: [...current.lines, line] }));
+    // The click's render lands before the next frame; then the new line's item takes the cursor.
+    requestAnimationFrame(() => document.getElementById(`${line.key}-item`)?.focus());
+  };
+
+  const removeLine = (key: string) =>
+    setDraft((current) => ({
+      ...current,
+      lines: current.lines.filter((line) => line.key !== key),
+    }));
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     setRefusal(null);
     const found = validatePurchaseOrder(draft, { today, items, suppliers });
-    if (Object.keys(found).length > 0) {
+    if (hasDraftErrors(found)) {
       setErrors(found);
       focusFirstInvalid(form.current ?? document);
       return;
@@ -232,56 +278,102 @@ function PurchaseOrderForm({ onDone }: { onDone: () => void }) {
           </Select>
         </Field>
 
-        <div className="grid gap-4 sm:grid-cols-[3fr_2fr]">
-          <Field label="Item" required error={errors.itemId}>
-            <Select value={draft.itemId} onChange={(event) => chooseItem(event.target.value)}>
-              <option value="" disabled>
-                Choose an item
-              </option>
-              {byCategory(items).map(([category, entries]) => (
-                <optgroup key={category} label={category}>
-                  {entries.map((entry) => (
-                    <option key={entry.id} value={entry.id}>
-                      {entry.name}
+        <ol className="flex flex-col gap-3">
+          {draft.lines.map((line, index) => {
+            const item = items.find((entry) => entry.id === line.itemId);
+            const level = stock.find(
+              (entry) => entry.item.id === line.itemId && entry.location.id === draft.deliverToId,
+            );
+            const lineErrors = draft.lines.length > 0 ? (errors.lines?.[line.key] ?? {}) : {};
+            const labelId = `${line.key}-label`;
+            return (
+              <li
+                key={line.key}
+                role="group"
+                aria-labelledby={labelId}
+                className="flex flex-col gap-3 rounded-lg border border-line p-3.5"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <span id={labelId} className="text-sm font-medium text-ink-3">
+                    Item {index + 1}
+                  </span>
+                  {draft.lines.length > 1 && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => removeLine(line.key)}
+                      aria-label={`Remove item ${index + 1}`}
+                    >
+                      <Trash2 />
+                      Remove
+                    </Button>
+                  )}
+                </div>
+                <Field label="Item" required htmlFor={`${line.key}-item`} error={lineErrors.itemId}>
+                  <Select
+                    value={line.itemId}
+                    onChange={(event) => chooseItem(line, event.target.value)}
+                  >
+                    <option value="" disabled>
+                      Choose an item
                     </option>
-                  ))}
-                </optgroup>
-              ))}
-            </Select>
-          </Field>
-          <Field
-            label="Quantity"
-            required
-            error={errors.quantity}
-            hint={
-              item && store
-                ? level
-                  ? `${formatQuantity(level.quantity, item.unit)} there now; reorder at ${formatQuantity(level.reorderLevel, item.unit)}`
-                  : `None at ${store.name} yet`
-                : undefined
-            }
-          >
-            <NumberInput
-              value={draft.quantity}
-              onValueChange={(value) => update("quantity", value)}
-              decimals={item ? unitDecimals(item.unit) : 2}
-              suffix={item?.unit}
-            />
-          </Field>
-        </div>
+                    {byCategory(items).map(([category, entries]) => (
+                      <optgroup key={category} label={category}>
+                        {entries.map((entry) => (
+                          <option key={entry.id} value={entry.id}>
+                            {entry.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </Select>
+                </Field>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field
+                    label="Quantity"
+                    required
+                    error={lineErrors.quantity}
+                    hint={
+                      item && store
+                        ? level
+                          ? `${formatQuantity(level.quantity, item.unit)} there now; reorder at ${formatQuantity(level.reorderLevel, item.unit)}`
+                          : `None at ${store.name} yet`
+                        : undefined
+                    }
+                  >
+                    <NumberInput
+                      value={line.quantity}
+                      onValueChange={(value) => updateLine(line.key, { quantity: value })}
+                      decimals={item ? unitDecimals(item.unit) : 2}
+                      suffix={item?.unit}
+                    />
+                  </Field>
+                  <Field
+                    label="Unit price"
+                    required
+                    error={lineErrors.unitPrice}
+                    hint={item ? `Last paid ${formatMoney(item.unitCost)}` : undefined}
+                  >
+                    <MoneyInput
+                      value={line.unitPrice}
+                      onValueChange={(value) => updateLine(line.key, { unitPrice: value })}
+                    />
+                  </Field>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+        {draft.lines.length < LINE_LIMIT && (
+          <div>
+            <Button size="sm" onClick={addLine}>
+              <Plus />
+              Add another item
+            </Button>
+          </div>
+        )}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field
-            label="Unit price"
-            required
-            error={errors.unitPrice}
-            hint={item ? `Last paid ${formatMoney(item.unitCost)}` : undefined}
-          >
-            <MoneyInput
-              value={draft.unitPrice}
-              onValueChange={(value) => update("unitPrice", value)}
-            />
-          </Field>
           <Field label="Expected delivery" error={errors.expectedDelivery}>
             <Input
               type="date"

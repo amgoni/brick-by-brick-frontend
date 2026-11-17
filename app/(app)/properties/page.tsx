@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { SectionPlaceholder } from "@/components/layout/section-placeholder";
+import { PropertiesScreen } from "@/components/properties/properties-screen";
 
 export const metadata: Metadata = { title: "Properties" };
 
 export default function PropertiesPage() {
-  return <SectionPlaceholder href="/properties" />;
+  return <PropertiesScreen />;
 }

@@ -1,6 +1,7 @@
 import { apiFetch, type ApiRequest } from "@/lib/api/client";
 import type {
   Decision,
+  DeliveryInput,
   MaterialRequest,
   PurchaseOrder,
   PurchaseOrderInput,
@@ -9,6 +10,7 @@ import type {
   StockLevel,
   StockLocation,
   StockMovement,
+  StockTransferInput,
 } from "@/lib/api/types";
 
 type Options = Pick<ApiRequest, "signal">;
@@ -70,6 +72,22 @@ export function listPurchaseOrders(options?: Options) {
  */
 export function createPurchaseOrder(input: PurchaseOrderInput) {
   return apiFetch<PurchaseOrder>("/purchase-orders", { method: "POST", body: input });
+}
+
+/**
+ * POST /stock-transfers → 201 with the movement it made. 400 if the store
+ * hasn't got that much; 409 if the request it sends was already sent.
+ */
+export function transferStock(input: StockTransferInput) {
+  return apiFetch<StockMovement>("/stock-transfers", { method: "POST", body: input });
+}
+
+/** POST /purchase-orders/:id/receive → the order, with what arrived. 409 if it can't receive. */
+export function receiveDelivery(id: string, input: DeliveryInput) {
+  return apiFetch<PurchaseOrder>(`/purchase-orders/${encodeURIComponent(id)}/receive`, {
+    method: "POST",
+    body: input,
+  });
 }
 
 /** POST /purchase-orders/:id/approve (or /reject) → the updated order. 409 if it isn't waiting. */

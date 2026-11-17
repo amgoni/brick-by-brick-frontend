@@ -47,6 +47,38 @@ export interface CurrentUser {
   role: string;
 }
 
+/*
+ * Signing in. Stand-ins until the backend decides how sessions work (cookies
+ * or tokens): the mock accepts the seeded user with any password of eight or
+ * more characters, then any six-digit code.
+ */
+
+/** The body of POST /auth/sign-in: the first step. */
+export interface SignInInput {
+  email: string;
+  password: string;
+  keepSignedIn: boolean;
+}
+
+/** What the second step asks for: a code from an authenticator app, or one sent by SMS. */
+export interface SignInChallenge {
+  method: "authenticator" | "sms";
+  /** The last digits of the phone an SMS went to; null for an authenticator. */
+  phoneEnding: string | null;
+}
+
+/** The body of POST /auth/verify: the second step. Answers with the user, signed in. */
+export interface VerifyInput {
+  code: string;
+  trustDevice: boolean;
+}
+
+/** Someone in the company, as pickers list them: GET /people. */
+export interface Person extends Ref {
+  /** Job title: "Site engineer". */
+  role: string;
+}
+
 /** The numbers in the navigation: what's waiting for this user, by area. */
 export interface WorkspaceCounts {
   /** Material requests and purchase orders waiting for approval. */
@@ -251,6 +283,75 @@ export interface ProjectTeam {
   subcontractors: Subcontractor[];
 }
 
+/**
+ * The body of POST /projects. A new project starts in planning, with nothing
+ * spent or billed; the server gives it its id from the code. Optional fields
+ * left blank are left out.
+ */
+export interface ProjectInput {
+  name: string;
+  /** Three letters, unique: LPR. Prefixes the project's documents. */
+  code: string;
+  type: ProjectType;
+  /** Left out for the company's own development. */
+  clientId?: string;
+  area: string;
+  city: string;
+  address: string;
+  scope: string;
+  contractType: string;
+  budget: Naira;
+  startDate: ISODate;
+  targetDate: ISODate;
+  managerId: string;
+}
+
+/**
+ * The body of PUT /projects/:id/site: the site's details, replaced whole.
+ * An optional field left out is cleared.
+ */
+export interface SiteDetailsInput {
+  address: string;
+  scope: string;
+  contractType: string;
+  permitNumber?: string;
+  siteEngineerId?: string;
+}
+
+/** The body of POST /projects/:id/issues. */
+export interface IssueInput {
+  severity: IssueSeverity;
+  title: string;
+  description?: string;
+  assigneeId?: string;
+}
+
+/**
+ * The body of POST /projects/:id/subcontractors. A subcontractor is a
+ * supplier filed under "Subcontractor", so it's picked from there.
+ */
+export interface SubcontractorInput {
+  supplierId: string;
+  trade: string;
+  contractValue: Naira;
+}
+
+/** The body of POST /site-reports: the day on one site. */
+export interface SiteReportInput {
+  projectId: string;
+  title: string;
+  crewOnSite: number;
+  weather: string;
+  hoursLost: number;
+  summary: string;
+  /** From the field app: phases moved on today (each phase's share complete, 0–1). */
+  progress?: { phaseId: string; progress: number }[];
+  /** A safety incident, in words. It's logged as a high-severity issue on the project too. */
+  incident?: string;
+  /** Photos uploaded to the project's documents with the report. */
+  photoCount?: number;
+}
+
 // ---------------------------------------------------------------------------
 // Inventory
 // ---------------------------------------------------------------------------
@@ -310,6 +411,21 @@ export interface MaterialRequest {
   /** Who approved or rejected it, and when; null while it's pending. */
   decidedBy: Ref | null;
   decidedAt: ISODateTime | null;
+  /** The transfer that sent it to site; null until an approved request is sent. */
+  transfer: { code: string; from: Ref; at: ISODateTime } | null;
+}
+
+/**
+ * The body of POST /stock-transfers: stock moving from one store to another,
+ * such as the yard to a site. The answer is the movement it made.
+ */
+export interface StockTransferInput {
+  itemId: string;
+  fromId: string;
+  toId: string;
+  quantity: number;
+  /** The approved material request it sends, if it's sending one. */
+  materialRequestId?: string;
 }
 
 export type PurchaseOrderStatus =
@@ -357,6 +473,18 @@ export interface PurchaseOrderInput {
   notes?: string;
 }
 
+/**
+ * The body of POST /purchase-orders/:id/receive: what arrived on one delivery.
+ * The order's received quantities, its status and the store's stock all
+ * follow from it.
+ */
+export interface DeliveryInput {
+  receivedOn: ISODate;
+  /** The supplier's delivery note number. */
+  deliveryNote?: string;
+  lines: { itemId: string; quantity: number }[];
+}
+
 /** The rules purchase orders are raised under: GET /purchasing/settings. */
 export interface PurchasingSettings {
   /** 0.075, Nigeria's VAT. */
@@ -364,6 +492,12 @@ export interface PurchasingSettings {
   /** An order whose total is over this waits for `approver`. */
   approvalThreshold: Naira;
   approver: Ref;
+  /** The categories a supplier can be filed under. */
+  supplierCategories: string[];
+  /** The payment terms a supplier can be on: "Net 30", "Monthly in arrears". */
+  supplierPaymentTerms: string[];
+  /** When bills approved today will be paid: suppliers are paid in a weekly run, on Fridays. */
+  nextPaymentRun: ISODate;
 }
 
 export type StockMovementKind = "issue" | "receipt" | "transfer" | "adjustment";
@@ -546,6 +680,8 @@ export interface CompanyDetails {
   tin: string | null;
   address: string | null;
   bank: { name: string; accountName: string; accountNumber: string } | null;
+  /** A data URL, until there's file storage. */
+  logo: string | null;
 }
 
 /** GET /invoicing/settings */
@@ -556,6 +692,9 @@ export interface InvoicingSettings {
   defaultPaymentTermsDays: number;
   /** The retention rates on offer: [0, 0.05, 0.1]. */
   retentionRates: number[];
+  /** What a new invoice starts with, from Settings. */
+  defaultRetentionRate: number;
+  chargeVatByDefault: boolean;
   company: CompanyDetails;
 }
 
@@ -578,13 +717,113 @@ export interface Client {
   phone: string | null;
 }
 
+/** What a client is tied to: the projects built for them, or the units they hold. */
+export interface ClientLink {
+  kind: "project" | "unit";
+  id: string;
+  /** "Ikoyi Crest Towers", or "Lekki Palms Residences · B-07". */
+  name: string;
+  /** For a unit: its development, so a link can open its stacking plan. */
+  developmentId: string | null;
+}
+
+/** A row in the client directory: GET /clients. */
+export interface ClientSummary extends Client {
+  links: ClientLink[];
+  /** Unpaid on invoices sent. */
+  outstanding: Naira;
+  /** The part of it past its due date. */
+  overdue: Naira;
+  lastContact: ISODateTime | null;
+}
+
+export type ClientActivityKind = "call" | "email" | "meeting" | "note" | "invoice" | "payment";
+
+/** A line on a client's timeline: logged by someone, or an invoice sent or paid. */
+export interface ClientActivity {
+  id: string;
+  kind: ClientActivityKind;
+  at: ISODateTime;
+  summary: string;
+  by: Ref | null;
+}
+
+/** GET /clients/:id */
+export interface ClientDetail extends ClientSummary {
+  /** The contract sum of their projects, or what their units were bought for. */
+  value: Naira;
+  /** Received so far: invoice payments, or instalments on their units. */
+  paid: Naira;
+  /** Newest first. */
+  activity: ClientActivity[];
+}
+
+/** POST /clients. A client's email is required: it's where invoices go. */
+export interface ClientInput {
+  name: string;
+  kind: ClientKind;
+  contact?: string;
+  email: string;
+  phone?: string;
+}
+
+/** POST /clients/:id/activity */
+export interface ActivityInput {
+  kind: "call" | "email" | "meeting" | "note";
+  summary: string;
+}
+
+/** POST /clients/import → what was added, and the rows that weren't (with why). */
+export interface ImportResult {
+  created: ClientSummary[];
+  skipped: { row: number; name: string; reason: string }[];
+}
+
+/** Where a property enquiry is, from first contact to a reserved unit. */
+export type LeadStage = "enquiry" | "viewing" | "offer" | "reserved";
+
+export type LeadSource = "website" | "referral" | "social" | "walk_in" | "agent" | "exhibition";
+
+/** A property enquiry in the sales pipeline: GET /leads. */
+export interface Lead {
+  id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  development: Ref;
+  /** "3-bed apartment", "2 bungalows". */
+  interest: string;
+  budget: Naira;
+  source: LeadSource;
+  stage: LeadStage;
+  /** When a viewing is booked for. */
+  viewingAt: ISODateTime | null;
+  offerSentOn: ISODate | null;
+  /** The unit it's reserved, once it is; and the client the lead became. */
+  unit: Ref | null;
+  client: Ref | null;
+  updatedAt: ISODateTime;
+}
+
+/** POST /leads */
+export interface LeadInput {
+  name: string;
+  phone?: string;
+  email?: string;
+  developmentId: string;
+  interest: string;
+  budget: Naira;
+  source: LeadSource;
+}
+
 // ---------------------------------------------------------------------------
 // Suppliers
 // ---------------------------------------------------------------------------
 
+/** Someone decides this: a new supplier is under review until its documents are checked. */
 export type SupplierStatus = "approved" | "under_review" | "blocked";
 
-/** GET /suppliers */
+/** A supplier as lists show it: GET /suppliers. */
 export interface Supplier {
   id: string;
   name: string;
@@ -592,6 +831,857 @@ export interface Supplier {
   category: string;
   /** Blocked suppliers can't be sent new orders. */
   status: SupplierStatus;
+  /** The person to deal with: "Ibukun Salami, Key accounts". */
+  contact: string | null;
+  phone: string | null;
+  /** "Net 30", "Monthly in arrears" */
+  paymentTerms: string;
+  /** Billed by them so far this calendar year. */
+  spendThisYear: Naira;
+  /** Share of deliveries that arrived when promised, 0–1. Null until there's been one. */
+  onTimeRate: number | null;
+  /** Orders waiting for approval, placed, or part delivered. */
+  openOrders: number;
+}
+
+export type SupplierDocumentKind = "incorporation" | "tax_clearance" | "agreement";
+
+/** A compliance document on file. Which ones are missing, the screen works out. */
+export interface SupplierDocument {
+  kind: SupplierDocumentKind;
+  /** Null for one that doesn't expire, like the certificate of incorporation. */
+  expiresOn: ISODate | null;
+}
+
+/** One supplier in full: GET /suppliers/:id. */
+export interface SupplierDetail extends Supplier {
+  email: string | null;
+  /** What buyers should know: "Main cement supplier. Delivers twice a week." */
+  note: string | null;
+  /** Where payments go. Only the last four digits of the account leave the server. */
+  bankAccount: { bankName: string; last4: string } | null;
+  documents: SupplierDocument[];
+}
+
+/**
+ * The body of POST /suppliers. A new supplier starts under review, with no
+ * documents and no history. Optional fields left blank are left out.
+ */
+export interface SupplierInput {
+  name: string;
+  category: string;
+  paymentTerms: string;
+  contact?: string;
+  phone?: string;
+  email?: string;
+  note?: string;
+}
+
+/**
+ * Worked out by the server: "open" while quotes can still come in, "ready"
+ * once it has closed (or every supplier asked has quoted), "awarded" once a
+ * quote is picked.
+ */
+export type QuoteRequestStatus = "open" | "ready" | "awarded";
+
+export interface Quote {
+  id: string;
+  supplier: Ref;
+  supplierStatus: SupplierStatus;
+  /** The supplier's record with us, 0–1; null for one with no deliveries yet. */
+  onTimeRate: number | null;
+  unitPrice: Naira;
+  /** Quantity × unit price, before VAT. */
+  total: Naira;
+  leadTimeDays: number;
+  /** As the supplier offered them: "Net 30", "50% upfront". */
+  paymentTerms: string;
+  /** 0–1: price counts 60%, delivery time 20%, on-time record 20%. */
+  score: number;
+  /** The highest score. Not always the cheapest. */
+  bestValue: boolean;
+}
+
+/** Asking suppliers to price something: GET /quote-requests. */
+export interface QuoteRequest {
+  id: string;
+  /** "RFQ-0093" */
+  code: string;
+  /** The catalogue item, when it's one; only those can become a purchase order here. */
+  item: StockItemRef | null;
+  /** "Long-span aluminium roofing 0.55mm" */
+  description: string;
+  quantity: number;
+  unit: string;
+  /** Null when it's for every site. */
+  project: Ref | null;
+  /** The store an order would be delivered to. */
+  deliverTo: Ref | null;
+  neededBy: ISODate;
+  closesOn: ISODate;
+  /** The suppliers asked to quote. */
+  invited: Ref[];
+  /** The quotes received, best value first. */
+  quotes: Quote[];
+  status: QuoteRequestStatus;
+  /** The quote picked, and the purchase order drafted from it. */
+  award: { quoteId: string; purchaseOrder: { id: string; code: string } | null } | null;
+}
+
+/**
+ * What a supplier's bill was checked against, and how it came out. A
+ * discriminated union like AttentionItem: `result` says which, and the screen
+ * words it ("Billed 60 t, 30 t received").
+ */
+export type BillCheck =
+  /** Order, delivery and bill agree. */
+  | { result: "matched" }
+  | { result: "quantity_differs"; billed: number; received: number; unit: string }
+  | { result: "price_differs"; billed: Naira; ordered: Naira; unit: string }
+  /** Plant on hire: the days on site at the agreed day rate. */
+  | { result: "hire_days"; days: number; dayRate: Naira }
+  /** A subcontractor's valuation, certified by the company's QS. */
+  | { result: "certified"; valuation: string; certifiedBy: Ref };
+
+/**
+ * The body of POST /quote-requests: asking suppliers to price something. It's
+ * for a catalogue item, delivered to a store, so the winning quote can become
+ * a purchase order.
+ */
+export interface QuoteRequestInput {
+  itemId: string;
+  quantity: number;
+  deliverToId: string;
+  neededBy: ISODate;
+  /** The last day quotes are taken. */
+  closesOn: ISODate;
+  supplierIds: string[];
+}
+
+/** The body of POST /quote-requests/:id/quotes: a quote that came in by phone, email or letter. */
+export interface QuoteInput {
+  supplierId: string;
+  unitPrice: Naira;
+  leadTimeDays: number;
+  paymentTerms: string;
+}
+
+/**
+ * Worked out from the check and what's been done: a bill that doesn't match
+ * is on hold until it's queried or corrected; one that matches waits for
+ * someone to approve it for payment, then for the payment run.
+ */
+export type SupplierBillStatus = "to_approve" | "on_hold" | "queried" | "scheduled" | "paid";
+
+/** A supplier's invoice to the company: GET /supplier-bills. */
+export interface SupplierBill {
+  id: string;
+  /** The supplier's own invoice number: "LA-2207". */
+  number: string;
+  supplier: Ref;
+  /** The order, hire agreement or subcontract it bills for: "PO-2026-0231". */
+  against: { kind: "purchase_order" | "hire" | "subcontract"; code: string };
+  /** VAT included. */
+  amount: Naira;
+  receivedOn: ISODate;
+  dueOn: ISODate;
+  check: BillCheck;
+  status: SupplierBillStatus;
+  /** The payment run it goes out in, once approved. */
+  scheduledFor: ISODate | null;
+  /** The day it was paid; null until it is. */
+  paidOn: ISODate | null;
+  /** Who approved it for payment or queried it, and when. */
+  decidedBy: Ref | null;
+  decidedAt: ISODateTime | null;
+}
+
+/** POST /payment-runs: the bills it paid, and what they came to. */
+export interface PaymentRun {
+  paidOn: ISODate;
+  bills: SupplierBill[];
+  total: Naira;
+}
+
+// ---------------------------------------------------------------------------
+// Equipment
+// ---------------------------------------------------------------------------
+
+/** In maintenance: off hire for a repair it will come back from. Out of service: not soon, or not at all. */
+export type EquipmentStatus = "in_use" | "available" | "maintenance" | "out_of_service";
+
+/** Where a machine is: on a project's site, or at a store (the yard). */
+export interface EquipmentLocation {
+  kind: "project" | "store";
+  id: string;
+  name: string;
+}
+
+/** What a machine's meter counts: engine hours, or kilometres for a truck. */
+export type MeterUnit = "hours" | "km";
+
+export interface EquipmentService {
+  dueOn: ISODate;
+  /** "250-hour service" */
+  description: string;
+  /** For a service that falls due on the meter as well: at 5,250 hours. */
+  dueAtReading: number | null;
+}
+
+/** A machine in the register: GET /equipment. */
+export interface Equipment {
+  id: string;
+  /** "EQ-004", given by the server. */
+  code: string;
+  name: string;
+  status: EquipmentStatus;
+  location: EquipmentLocation;
+  /** The plant-hire supplier it's on hire from; null when it's owned. */
+  hiredFrom: Ref | null;
+  nextService: EquipmentService | null;
+  /**
+   * The server's call: the next service is overdue, due within 3 days, or
+   * within a day or two's work on the meter. The dashboard raises the same.
+   */
+  serviceDue: boolean;
+  /** While it's in maintenance or out of service: what's wrong, and when it's expected back. */
+  repair: { reason: string; backOn: ISODate | null } | null;
+}
+
+export type MaintenanceKind = "service" | "repair" | "breakdown";
+
+export interface MaintenanceEntry {
+  id: string;
+  date: ISODate;
+  kind: MaintenanceKind;
+  description: string;
+  /** Who did the work (a fitter, the hire company's inspector), or reported the breakdown. */
+  by: string | null;
+  cost: Naira | null;
+}
+
+/** One day's work: hours on the machine, and diesel put in it. */
+export interface EquipmentUsageDay {
+  date: ISODate;
+  hours: number;
+  litres: number;
+}
+
+/** GET /equipment/:id */
+export interface EquipmentDetail extends Equipment {
+  note: string | null;
+  /** A name, or a crew ("Site electrician"); null when no one's assigned. */
+  operator: string | null;
+  /** What it costs a day: the hire rate, or what a site is charged for an owned machine. */
+  dayRate: Naira | null;
+  meter: { reading: number; unit: MeterUnit } | null;
+  /** The last 14 days, oldest first and today last. A day with nothing logged is zeros. */
+  usage: EquipmentUsageDay[];
+  /** Newest first. */
+  maintenance: MaintenanceEntry[];
+}
+
+/**
+ * Somewhere a machine can go: the yard, or a project that isn't finished.
+ * GET /equipment/locations.
+ */
+export type EquipmentLocationOption = EquipmentLocation;
+
+/** POST /equipment. The server gives it a code, and its status from where it is. */
+export interface EquipmentInput {
+  name: string;
+  /** An `EquipmentLocationOption` id. */
+  locationId: string;
+  /** A plant-hire supplier's id. Leave out for a machine that's owned. */
+  hiredFromId?: string;
+  /** Required on hire; optional for an owned machine (what a site is charged). */
+  dayRate?: Naira;
+  meter?: { reading: number; unit: MeterUnit };
+  operator?: string;
+  nextService?: { dueOn: ISODate; description: string };
+  note?: string;
+}
+
+/** PUT /equipment/:id/next-service */
+export interface ServiceInput {
+  dueOn: ISODate;
+  description: string;
+  dueAtReading?: number;
+}
+
+/** POST /equipment/:id/move. On a site it's in use; back at the yard it's available. */
+export interface MoveEquipmentInput {
+  locationId: string;
+  /** Who runs it there. Left out, no one's assigned. */
+  operator?: string;
+}
+
+/** POST /equipment/:id/usage. Adds to what's already logged for that day. */
+export interface UsageInput {
+  date: ISODate;
+  hours: number;
+  litres?: number;
+}
+
+/**
+ * POST /equipment/:id/maintenance. What else changes depends on the kind:
+ * a service sets (or clears) the next one, a repair can put the machine back
+ * to work, and a breakdown takes it off hire.
+ */
+export type MaintenanceInput =
+  | {
+      kind: "service";
+      date: ISODate;
+      description: string;
+      by?: string;
+      cost?: Naira;
+      /** When the next one's due. Left out, none is booked. */
+      nextService?: { dueOn: ISODate; description: string };
+    }
+  | {
+      kind: "repair";
+      date: ISODate;
+      description: string;
+      by?: string;
+      cost?: Naira;
+      /** Fit to work again: back in use on site, or available at the yard. */
+      backInService: boolean;
+    }
+  | {
+      kind: "breakdown";
+      date: ISODate;
+      description: string;
+      status: "maintenance" | "out_of_service";
+      /** When it's expected back, if anyone knows. */
+      backOn?: ISODate;
+    };
+
+// ---------------------------------------------------------------------------
+// Staff
+// ---------------------------------------------------------------------------
+
+/** On the payroll, on a fixed-term contract, or paid by the day. */
+export type EmploymentType = "staff" | "contract" | "casual";
+
+/** Where someone works from: a project's site, a store (the yard), or head office. */
+export interface Workplace {
+  kind: "project" | "store" | "office";
+  id: string;
+  name: string;
+}
+
+/** Where someone is today, from their clock-in (or their leave). The server decides. */
+export type PresenceToday = "on_site" | "office" | "on_leave" | "absent";
+
+/** Someone in the directory: GET /staff. */
+export interface StaffMember extends Person {
+  phone: string | null;
+  employment: EmploymentType;
+  workplace: Workplace;
+  today: PresenceToday;
+}
+
+/** POST /staff */
+export interface StaffInput {
+  name: string;
+  role: string;
+  employment: EmploymentType;
+  /** A `Workplace` id, from GET /workplaces. */
+  workplaceId: string;
+  phone?: string;
+}
+
+export type ClockInMethod = "app" | "gate_qr" | "supervisor";
+
+export type LeaveKind = "annual" | "sick" | "compassionate";
+
+export type AttendanceStatus = "on_time" | "late" | "absent" | "on_leave";
+
+/** One line of today's clock-in log: a person, or a crew clocked in together at the gate. */
+export interface ClockIn {
+  id: string;
+  /** "Emeka Obi", or "Sunday Okon + 21 crew". */
+  name: string;
+  headcount: number;
+  workplace: Workplace;
+  /** Null for someone absent or on leave. */
+  at: ISODateTime | null;
+  method: ClockInMethod | null;
+  status: AttendanceStatus;
+  /** Minutes after the start of the day, when late. */
+  minutesLate: number | null;
+  /** For someone on leave: what kind, and the last day of it. */
+  leave: { kind: LeaveKind; until: ISODate } | null;
+}
+
+/** GET /attendance/today */
+export interface AttendanceToday {
+  date: ISODate;
+  /** When work starts on site, Lagos time ("07:30"). Head office keeps office hours. */
+  siteStart: string;
+  /** Each active site: who's clocked in against who's rostered. */
+  sites: { project: Ref; onSite: number; rostered: number }[];
+  /** Earliest first; absences and leave last. */
+  log: ClockIn[];
+}
+
+export type TimesheetStatus = "pending" | "approved" | "queried";
+
+/** A week's hours for a crew or a person, submitted from site: GET /timesheets. */
+export interface Timesheet {
+  id: string;
+  /** "Masonry crew A (22)", or "Emeka Obi, crane operator". */
+  title: string;
+  site: Ref;
+  /** The Monday the week starts on. */
+  weekOf: ISODate;
+  regularHours: number;
+  overtimeHours: number;
+  hourlyRate: Naira;
+  /** The server's sum: the rate for regular hours, and 1.5 times it for overtime. */
+  labourCost: Naira;
+  submittedBy: Ref;
+  submittedAt: ISODateTime;
+  status: TimesheetStatus;
+  decidedBy: Ref | null;
+  decidedAt: ISODateTime | null;
+  /** Why it was queried. */
+  query: string | null;
+}
+
+/** GET /certifications: a person's certificate or licence. */
+export interface Certification {
+  id: string;
+  person: Ref;
+  /** "Working at height" */
+  name: string;
+  /** Null for one that doesn't expire. */
+  expiresOn: ISODate | null;
+  /** When the holder was last reminded to renew it. */
+  remindedAt: ISODateTime | null;
+}
+
+/** POST /certifications. One the person already holds under that name is replaced: a renewal. */
+export interface CertificationInput {
+  personId: string;
+  name: string;
+  expiresOn?: ISODate;
+}
+
+/** POST /certifications/reminders: who was reminded. */
+export interface RemindersSent {
+  certifications: Certification[];
+}
+
+// ---------------------------------------------------------------------------
+// Properties
+// ---------------------------------------------------------------------------
+
+/** A development the company sells or lets units in: GET /developments. */
+export interface Development {
+  id: string;
+  /** "LPR" */
+  code: string;
+  name: string;
+  /** "Lekki Phase 1 · 2 blocks, 6 floors · completion Jun 2027" */
+  description: string;
+  units: Record<UnitStatus, number>;
+  /** What the sold units went for. */
+  soldValue: Naira;
+}
+
+/** How a buyer pays: all at once, or in equal instalments over the build. */
+export interface UnitSale {
+  price: Naira;
+  instalments: number;
+  /** Received so far. */
+  paid: Naira;
+  soldOn: ISODate;
+}
+
+/** A unit in a development: GET /developments/:id/units, in stacking-plan order. */
+export interface PropertyUnit {
+  id: string;
+  developmentId: string;
+  /** "B-07" */
+  code: string;
+  /** "3-bed apartment" */
+  type: string;
+  /** "165 m²", or "140 m² on a 450 m² plot". */
+  size: string;
+  /** "Block B, floor 4" */
+  location: string;
+  /** Its row on the stacking plan: "Floor 4", "Row C". Rows come top floor first. */
+  level: string;
+  /** The list price. A sold unit's agreed price is its sale's. */
+  listPrice: Naira;
+  status: UnitStatus;
+  /** The buyer (sold or reserved) or the tenant (leased). */
+  client: Ref | null;
+  agent: Ref | null;
+  sale: UnitSale | null;
+  reservation: { until: ISODate; fee: Naira } | null;
+  lease: { rent: Naira; paidTo: ISODate; renewsOn: ISODate } | null;
+}
+
+// ---------------------------------------------------------------------------
+// The field app
+// ---------------------------------------------------------------------------
+
+/** Something on a site's plan for today: GET /field/today. */
+export interface FieldTask {
+  id: string;
+  label: string;
+  /** "07:30", "All day", "PM"; null when it's whenever. */
+  when: string | null;
+  done: boolean;
+}
+
+/** One site's morning, for whoever's signed in: GET /field/today?siteId= */
+export interface FieldToday {
+  site: Ref;
+  /** The sites they can switch to. */
+  sites: Ref[];
+  /** Their own clock-in today, wherever it was. */
+  clock: { site: Ref | null; inAt: ISODateTime | null; outAt: ISODateTime | null };
+  stats: { onSite: number; rostered: number; hoursLost: number | null; openIssues: number };
+  plan: FieldTask[];
+  approvals: Record<"drawings" | "materials" | "timesheets" | "orders", number>;
+  /** Orders due at the site's store, soonest first. */
+  deliveries: {
+    id: string;
+    code: string;
+    supplier: string;
+    summary: string;
+    expectedOn: ISODate | null;
+  }[];
+}
+
+export type ApprovalItemKind =
+  "drawing" | "material_request" | "timesheet" | "purchase_order" | "variation_order";
+
+/** Something waiting for a decision, from any module: GET /approvals. */
+export interface ApprovalItem {
+  kind: ApprovalItemKind;
+  id: string;
+  /** "LPR-STR-201 · Rev C", "MR-0412", "PO-2026-0233" */
+  ref: string;
+  title: string;
+  /** Who it's from: a person, a consultant, a supplier. */
+  from: string;
+  submittedAt: ISODateTime;
+  /** One more line: "968 h + 64 h overtime", "Plastering, levels 1 to 2". */
+  detail: string | null;
+  /** What approving commits, when it's money. */
+  amount: Naira | null;
+  site: Ref | null;
+}
+
+export interface ApprovalQueue {
+  /** The most the signed-in user can approve per request; null for no limit. */
+  limit: Naira | null;
+  items: ApprovalItem[];
+}
+
+/** POST /material-requests: stock asked for from site. The server numbers it (MR-0413). */
+export interface MaterialRequestInput {
+  projectId: string;
+  itemId: string;
+  quantity: number;
+  neededBy: ISODate;
+  note?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+/** Who the company is, as invoices, orders and the client portal show it. */
+export interface CompanyProfile {
+  tradingName: string;
+  legalName: string | null;
+  rcNumber: string | null;
+  tin: string | null;
+  address: string | null;
+  phone: string | null;
+  /** Where invoices are sent from, and replies go. */
+  accountsEmail: string;
+  bank: { name: string; accountName: string; accountNumber: string } | null;
+  /** A PNG or SVG as a data URL, until there's file storage. */
+  logo: string | null;
+}
+
+export interface FinanceSettings {
+  /** The month the financial year starts in, 1 to 12. */
+  yearStartMonth: number;
+  defaultPaymentTermsDays: number;
+  defaultRetentionRate: number;
+  chargeVat: boolean;
+  /** Deducted from supplier bills at payment. */
+  withholdingTax: boolean;
+}
+
+export type NotificationChannel = "inApp" | "email" | "sms";
+
+export interface NotificationRule {
+  key: string;
+  /** "Stock below reorder level" */
+  event: string;
+  /** "Storekeeper and project manager" */
+  audience: string;
+  channels: Record<NotificationChannel, boolean>;
+}
+
+export interface SecuritySettings {
+  requireTwoStep: boolean;
+  singleSignOn: boolean;
+  /** The field app only records a clock-in inside the site's boundary. */
+  geofencedClockIn: boolean;
+  idleTimeoutMinutes: number;
+}
+
+export interface Integration {
+  key: string;
+  name: string;
+  description: string;
+  connected: boolean;
+}
+
+/** Who approves what: worked out from the roles' limits, shown in Settings. */
+export interface ApprovalRule {
+  record: string;
+  when: string;
+  first: string;
+  then: string | null;
+}
+
+/** GET /settings: company-wide setup. Changes apply to everyone and go in the audit log. */
+export interface Settings {
+  company: CompanyProfile;
+  finance: FinanceSettings;
+  /** Read-only here: "Next: INV-2026-0150". Formats can't be changed yet. */
+  numbering: {
+    invoice: string;
+    purchaseOrder: string;
+    nextInvoice: string;
+    nextPurchaseOrder: string;
+  };
+  approvals: { rules: ApprovalRule[]; escalateAfter48Hours: boolean };
+  notifications: { rules: NotificationRule[]; morningDigest: boolean };
+  security: SecuritySettings & { usersWithoutTwoStep: number };
+  integrations: Integration[];
+}
+
+/** PUT /settings/company, /finance, /approvals, /notifications, /security: one section at a time. */
+export interface SettingsInput {
+  company: CompanyProfile;
+  finance: FinanceSettings;
+  approvals: { escalateAfter48Hours: boolean };
+  notifications: { rules: Pick<NotificationRule, "key" | "channels">[]; morningDigest: boolean };
+  security: SecuritySettings;
+}
+
+/** A signed-in browser or phone: GET /me/sessions. */
+export interface Session {
+  id: string;
+  /** "Edge on Windows", "Field app on Android" */
+  device: string;
+  location: string;
+  current: boolean;
+  signedInAt: ISODateTime;
+  lastActiveAt: ISODateTime;
+}
+
+// ---------------------------------------------------------------------------
+// Users & roles
+// ---------------------------------------------------------------------------
+
+export type PermissionAction = "view" | "create" | "edit" | "approve" | "delete" | "export";
+
+/** An area of the app a role grants actions in, and which actions it has at all. */
+export interface PermissionModule {
+  key: string;
+  label: string;
+  actions: PermissionAction[];
+}
+
+/** All sites; only the sites someone is assigned to; or only their own records. */
+export type DataScope = "all" | "assigned" | "own";
+
+/** GET /roles */
+export interface Role {
+  id: string;
+  name: string;
+  description: string;
+  /** A system role (Super admin) can't be changed. */
+  system: boolean;
+  scope: DataScope;
+  /** The most one request can be approved for, in naira; null when there's no limit to set. */
+  approvalLimit: Naira | null;
+  /** Module key → the actions granted in it. */
+  permissions: Record<string, PermissionAction[]>;
+  /** How many users have it. */
+  users: number;
+}
+
+/** GET /roles/permissions: the modules and the actions each one has. */
+export interface PermissionCatalogue {
+  modules: PermissionModule[];
+}
+
+/** PUT /roles/:id. The server logs what changed in the audit log. */
+export interface RoleInput {
+  scope: DataScope;
+  approvalLimit?: Naira;
+  permissions: Record<string, PermissionAction[]>;
+}
+
+/** POST /roles: a new role, starting from another's permissions. */
+export interface NewRoleInput {
+  name: string;
+  description: string;
+  copyFromId: string;
+}
+
+export type UserStatus = "active" | "invited" | "locked";
+
+/** Someone who can sign in: GET /users. */
+export interface AppUser {
+  id: string;
+  name: string;
+  email: string;
+  role: Ref;
+  /** What their role's scope gives them: "All sites", "Lekki Palms Residences, Ajah Gardens Phase II". */
+  access: string;
+  twoStep: boolean;
+  status: UserStatus;
+  lastActiveAt: ISODateTime | null;
+  /** A client's user, not the company's. */
+  external: boolean;
+}
+
+/** POST /users (an invitation by email). */
+export interface InviteInput {
+  name: string;
+  email: string;
+  roleId: string;
+}
+
+export type AuditKind =
+  "sign_in" | "role_change" | "assignment" | "security" | "invite" | "settings";
+
+/** GET /audit: newest first. Kept for seven years. */
+export interface AuditEntry {
+  id: string;
+  at: ISODateTime;
+  /** Who did it, or "System". */
+  actor: string;
+  /** "gave Storekeeper Create on Purchase orders" */
+  action: string;
+  detail: string | null;
+  kind: AuditKind;
+}
+
+// ---------------------------------------------------------------------------
+// Documents
+// ---------------------------------------------------------------------------
+
+/** A folder: a project's (and its subfolders), or the company's. GET /folders. */
+export interface DocumentFolder {
+  id: string;
+  name: string;
+  parentId: string | null;
+  scope: "project" | "company";
+  /** The project it belongs to, for a project's folders. */
+  project: Ref | null;
+  /** Documents in it and every folder under it. */
+  count: number;
+}
+
+export type DocumentStatus =
+  "approved" | "in_review" | "changes_requested" | "superseded" | "reference";
+
+/** A document in a folder: GET /documents?folderId= (a project folder lists its subfolders' too). */
+export interface DocumentFile {
+  id: string;
+  folderId: string;
+  /** "LPR-ARC-101": a new upload with the same code is a new revision of it. */
+  code: string;
+  name: string;
+  /** "PDF", "DWG", "XLSX" */
+  type: string;
+  /** "Rev D", "v4", "Final"; null for one that isn't revised. */
+  revision: string | null;
+  status: DocumentStatus;
+  /** Bytes. */
+  size: number;
+  uploadedAt: ISODateTime;
+  /** A person, a consultant, a subcontractor. */
+  uploadedBy: string;
+}
+
+export interface DocumentVersion {
+  revision: string | null;
+  uploadedAt: ISODateTime;
+  uploadedBy: string;
+  size: number;
+  current: boolean;
+}
+
+/** GET /documents/:id */
+export interface DocumentDetail extends DocumentFile {
+  folder: Ref;
+  project: Ref | null;
+  /** Who can open it: "Lekki Palms Residences team, Directors", or everyone. */
+  access: string;
+  /** Who it's waiting on, or who decided; null when it was never sent for review. */
+  review: {
+    reviewer: Ref;
+    decidedAt: ISODateTime | null;
+    /** What was asked for, when changes were. */
+    note: string | null;
+  } | null;
+  /** Newest first. */
+  versions: DocumentVersion[];
+}
+
+/** POST /folders */
+export interface FolderInput {
+  name: string;
+  /** Under a project's folder, or at the company's top level when left out. */
+  parentId?: string;
+}
+
+/**
+ * POST /documents. The file travels as base64 in this stand-in; the real API
+ * will hand out an upload URL instead (a backend decision). A code that's
+ * already in the folder makes this a new revision of that document.
+ */
+export interface UploadInput {
+  folderId: string;
+  name: string;
+  /** The file's own name, for its type: "LPR-ARC-101-D.pdf". */
+  fileName: string;
+  code?: string;
+  content: string;
+  /** Sends it for approval to this person; left out, it's filed for reference. */
+  reviewerId?: string;
+}
+
+/** POST /units/:id/reserve. The hold lapses after 14 days unless it's sold. */
+export interface ReserveInput {
+  clientId: string;
+  /** The reservation fee received, in naira. */
+  fee: Naira;
+  agentId?: string;
+}
+
+/** POST /units/:id/sell. A reserved unit can only be sold to whoever reserved it. */
+export interface SellInput {
+  clientId: string;
+  price: Naira;
+  instalments: number;
+  agentId?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -664,11 +1754,60 @@ export interface CashFlowMonth {
   collected: Naira;
 }
 
+export type ReportKey =
+  "budget-vs-actual" | "receivables-aging" | "stock-valuation" | "labour-cost" | "sales";
+
+/** A report in the catalogue: GET /reports. */
+export interface ReportInfo {
+  key: ReportKey;
+  name: string;
+  /** "Spend against progress" */
+  description: string;
+  group: "Projects" | "Finance" | "Operations" | "Sales";
+  /** Emailed to you on a schedule; null when it isn't. Mondays at 07:00 for now. */
+  schedule: { weekday: "monday"; time: string } | null;
+}
+
+/** GET /reports/budget-vs-actual: each active project's spend against its progress. */
+export interface BudgetVsActualReport {
+  asOf: ISODateTime;
+  rows: { project: Ref; budget: Naira; spent: Naira; progress: number }[];
+}
+
+export type AgingBucket = "current" | "1-30" | "31-60" | "61-90" | "90+";
+
+/** GET /reports/receivables-aging: what clients owe, by how long it's been due. */
+export interface ReceivablesAgingReport {
+  asOf: ISODateTime;
+  /** Each client that owes anything, most owed first. */
+  rows: { client: Ref; amounts: Record<AgingBucket, Naira>; invoices: number }[];
+}
+
+/** GET /reports/stock-valuation: stock held at each store, at the last price paid. */
+export interface StockValuationReport {
+  asOf: ISODateTime;
+  rows: { location: Ref; lines: number; value: Naira; lowLines: number }[];
+}
+
+/** GET /reports/labour-cost: the latest week's timesheets, by site. */
+export interface LabourCostReport {
+  asOf: ISODateTime;
+  weekOf: ISODate | null;
+  rows: { site: Ref; rostered: number; regular: Naira; overtime: Naira; timesheets: number }[];
+}
+
+/** GET /reports/sales: units by status and value sold, by development. */
+export interface SalesReport {
+  asOf: ISODateTime;
+  rows: { development: Ref; units: Record<UnitStatus, number>; soldValue: Naira }[];
+}
+
 // ---------------------------------------------------------------------------
 // Search
 // ---------------------------------------------------------------------------
 
-export type SearchResultKind = "project" | "invoice" | "equipment" | "stock_item" | "person";
+export type SearchResultKind =
+  "project" | "invoice" | "client" | "supplier" | "equipment" | "stock_item" | "person";
 
 export interface SearchResult {
   kind: SearchResultKind;

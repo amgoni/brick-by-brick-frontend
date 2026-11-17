@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { Logo } from "@/components/brand/logo";
 import { PurchaseOrderSheet } from "@/components/inventory/purchase-order-sheet";
+import { TransferSheet } from "@/components/inventory/transfer-sheet";
+import { NewProjectSheet } from "@/components/projects/new-project-sheet";
 import { CommandPalette } from "@/components/layout/command-palette";
 import { SidebarNav } from "@/components/layout/sidebar-nav";
 import { TopBar } from "@/components/layout/top-bar";
@@ -23,7 +25,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         Skip to content
       </a>
 
-      <aside className="sticky top-0 hidden h-dvh w-62 shrink-0 flex-col gap-3.5 overflow-y-auto border-r border-line px-3 pt-4 pb-6 md:flex">
+      {/* Printing a page (a report, say) leaves the navigation off the paper. */}
+      <aside className="sticky top-0 hidden h-dvh w-62 shrink-0 flex-col gap-3.5 overflow-y-auto border-r border-line px-3 pt-4 pb-6 md:flex print:hidden">
         <Link href="/" className="rounded-lg px-2 py-1">
           <Logo />
         </Link>
@@ -43,6 +46,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <CommandPalette />
       <PurchaseOrderSheet />
+      <TransferSheet />
+      <NewProjectSheet />
     </div>
   );
 }

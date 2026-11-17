@@ -2,7 +2,9 @@
 
 import { CalendarRange, Folder, MapPin, Package, Plus, SearchX } from "lucide-react";
 import Link from "next/link";
+import { useLayoutEffect, useState } from "react";
 import { describeError, QueryBoundary } from "@/components/data/query-boundary";
+import { DailyReportSheet } from "@/components/projects/project-forms";
 import { useProjectId } from "@/components/projects/project-link";
 import {
   crewLabel,
@@ -20,7 +22,6 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Stat, StatStrip } from "@/components/ui/stat";
-import { toast } from "@/components/ui/toast";
 import { ApiError } from "@/lib/api/client";
 import type { ProjectDetail } from "@/lib/api/types";
 import {
@@ -115,6 +116,9 @@ function HeaderContent() {
 
 /** The same on every tab, and they don't need the project loaded. */
 function ProjectActions() {
+  const [reporting, setReporting] = useState(false);
+  // The page stays mounted when it's left; the drawer shouldn't be open on return.
+  useLayoutEffect(() => () => setReporting(false), []);
   return (
     <>
       <Button asChild>
@@ -129,13 +133,11 @@ function ProjectActions() {
           Request materials
         </Link>
       </Button>
-      <Button
-        variant="primary"
-        onClick={() => toast("The daily report form comes with the field app.")}
-      >
+      <Button variant="primary" onClick={() => setReporting(true)}>
         <Plus />
         Daily report
       </Button>
+      <DailyReportSheet open={reporting} onOpenChange={setReporting} />
     </>
   );
 }

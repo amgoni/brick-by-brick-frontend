@@ -18,7 +18,7 @@ export interface StackedBarSegment {
  * neighbours, and the softest still 2.28:1 on white and 2.49:1 on the dark
  * surface. A lighter "soft" (28%) failed, at 1.69:1, and would vanish.
  */
-const SHADES: Record<StackedBarSegment["shade"], string> = {
+export const SHADES: Record<StackedBarSegment["shade"], string> = {
   full: "bg-data",
   strong: "bg-data/62",
   soft: "bg-data/40",

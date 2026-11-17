@@ -1,8 +1,9 @@
 "use client";
 
-import { CalendarRange, CircleCheck, Package, Plus, Warehouse } from "lucide-react";
+import { CalendarRange, Check, CircleCheck, Package, Warehouse } from "lucide-react";
 import Link from "next/link";
 import { QueryBoundary } from "@/components/data/query-boundary";
+import { EditSiteDetails, LogIssue } from "@/components/projects/project-forms";
 import { byUrgency, StockStateBadge } from "@/components/inventory/inventory-status";
 import { useProjectId } from "@/components/projects/project-link";
 import { ISSUE_SEVERITY, PHASE_STATUS } from "@/components/projects/project-status";
@@ -30,7 +31,12 @@ import { Progress } from "@/components/ui/progress";
 import { ListSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { formatNumber, formatPercent, formatRelativeDay } from "@/lib/format";
-import { useProject, useProjectIssues, useProjectPhases } from "@/lib/queries/projects";
+import {
+  useProject,
+  useProjectIssues,
+  useProjectPhases,
+  useResolveIssue,
+} from "@/lib/queries/projects";
 import { useStockLevels } from "@/lib/queries/inventory";
 import { capitalize } from "@/lib/utils";
 
@@ -125,10 +131,7 @@ function IssuesCard() {
       <CardHeader>
         <CardTitle>Open issues</CardTitle>
         <CardAction>
-          <Button size="sm" onClick={() => toast("Logging issues is on the build list.")}>
-            <Plus />
-            Log issue
-          </Button>
+          <LogIssue />
         </CardAction>
       </CardHeader>
       <QueryBoundary fallback={<ListSkeleton rows={3} />}>
@@ -139,7 +142,10 @@ function IssuesCard() {
 }
 
 function IssueList() {
-  const { data: issues } = useProjectIssues(useProjectId());
+  const id = useProjectId();
+  const { data: issues } = useProjectIssues(id);
+  // Here, not on the row: the row goes as soon as it's resolved, and this stays to say so.
+  const resolve = useResolveIssue(id);
   const now = new Date();
 
   if (issues.length === 0) {
@@ -170,9 +176,28 @@ function IssueList() {
               <ListItemTitle>{issue.title}</ListItemTitle>
               {detail && <ListItemDescription>{detail}</ListItemDescription>}
             </ListItemContent>
-            <time dateTime={issue.raisedAt} className="shrink-0 text-sm text-ink-3">
-              {capitalize(formatRelativeDay(issue.raisedAt, now))}
-            </time>
+            <div className="flex shrink-0 flex-col items-end gap-1">
+              <time dateTime={issue.raisedAt} className="text-sm text-ink-3">
+                {capitalize(formatRelativeDay(issue.raisedAt, now))}
+              </time>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={`Resolve: ${issue.title}`}
+                onClick={() =>
+                  resolve.mutate(issue.id, {
+                    onSuccess: () => toast.success("Issue resolved", { description: issue.title }),
+                    onError: () =>
+                      toast.error("It wasn't resolved", {
+                        description: "It's back on the list. Try again.",
+                      }),
+                  })
+                }
+              >
+                <Check />
+                Resolve
+              </Button>
+            </div>
           </ListItem>
         );
       })}
@@ -190,13 +215,7 @@ function SiteDetailsCard() {
       <CardHeader>
         <CardTitle>Site details</CardTitle>
         <CardAction>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => toast("Editing a project comes with the forms step.")}
-          >
-            Edit
-          </Button>
+          <EditSiteDetails />
         </CardAction>
       </CardHeader>
       <QueryBoundary

@@ -1,15 +1,34 @@
 import type {
   BudgetLine,
+  AuditEntry,
   CashFlowMonth,
+  Certification,
   Client,
+  ClockInMethod,
+  CompanyProfile,
   CurrentUser,
+  Development,
+  DocumentStatus,
+  EmploymentType,
+  EquipmentLocation,
+  EquipmentService,
+  EquipmentStatus,
+  EquipmentUsageDay,
+  FieldTask,
+  FinanceSettings,
+  Integration,
   InvoiceEvent,
   InvoiceLine,
   InvoicePayment,
   InvoicingSettings,
   ISODate,
+  Lead,
   ISODateTime,
+  LeaveKind,
+  MaintenanceEntry,
   MaterialRequest,
+  MeterUnit,
+  NotificationRule,
   Milestone,
   Naira,
   Notification,
@@ -18,23 +37,32 @@ import type {
   ProjectIssue,
   ProjectPhase,
   ProjectTeam,
+  PropertyUnit,
   PurchaseOrder,
   PurchaseOrderLine,
+  PermissionAction,
   PurchasingSettings,
   Ref,
+  ReportKey,
+  Role,
+  SecuritySettings,
+  Session,
   SiteReport,
   StockItem,
   StockItemRef,
   StockLocation,
   StockMovement,
-  Supplier,
-  UnitStatus,
+  SupplierDocument,
+  SupplierStatus,
+  Timesheet,
+  UserStatus,
   VariationOrder,
+  Workplace,
 } from "@/lib/api/types";
 import { formatDate, formatMonth } from "@/lib/format";
 import { invoiceTotals, paymentEvent } from "./invoicing";
 import { generateBudget, generatePhases } from "./programme";
-import { lagosAt, lagosDay, lagosMonth } from "./time";
+import { lagosAt, lagosDay, lagosMonth, mondayOf, shiftDay } from "./time";
 
 /*
  * The mock dataset, taken from the Claude Design boards so every screen built
@@ -93,38 +121,207 @@ export interface StockLevelRecord {
   reorderLevel: number;
 }
 
+/** A machine as the server keeps it. Its usage is kept by day, and read back as the last 14. */
 export interface EquipmentRecord {
   id: string;
   code: string;
   name: string;
-  status: "in_use" | "available" | "maintenance";
-  location: string;
-  nextService: { dueOn: ISODate; description: string } | null;
+  status: EquipmentStatus;
+  location: EquipmentLocation;
+  hiredFrom: Ref | null;
+  dayRate: Naira | null;
+  operator: string | null;
+  meter: { reading: number; unit: MeterUnit } | null;
+  nextService: EquipmentService | null;
+  repair: { reason: string; backOn: ISODate | null } | null;
+  note: string | null;
+  /** Only the days something was logged, any order. */
+  usage: EquipmentUsageDay[];
+  /** Newest first. */
+  maintenance: MaintenanceEntry[];
 }
 
-/** A crew's timesheet waiting for sign-off. The Staff module will give these their real shape. */
-export interface TimesheetRecord {
-  id: string;
-  title: string;
-  submittedBy: Ref;
-  submittedAt: ISODateTime;
-}
+/** A week's timesheet as stored. Its labour cost is worked out when it's read. */
+export type TimesheetRecord = Omit<Timesheet, "labourCost">;
 
-export interface CertificationRecord {
+export type CertificationRecord = Certification;
+
+/** A clock-in at a gate, in the field app, or entered by a supervisor. */
+export interface ClockInRecord {
   id: string;
-  person: Ref;
+  /** A person's name, or a crew's: "Sunday Okon + 21 crew". */
   name: string;
-  expiresOn: ISODate;
+  /** The person, when it's one person (or the crew's leader). */
+  personId: string | null;
+  headcount: number;
+  workplace: Workplace;
+  at: ISODateTime;
+  method: ClockInMethod;
+  /** When they clocked out, from the field app; most crews don't. */
+  outAt?: ISODateTime | null;
 }
 
-export interface DevelopmentRecord {
+export interface LeaveRecord {
+  id: string;
+  personId: string;
+  kind: LeaveKind;
+  from: ISODate;
+  to: ISODate;
+}
+
+/** A development as stored. Its unit counts and sold value are worked out from its units. */
+export type DevelopmentRecord = Omit<Development, "units" | "soldValue">;
+
+export type UnitRecord = PropertyUnit;
+
+/** Something logged against a client: a call, an email, a meeting, a note. */
+export interface ClientActivityRecord {
+  id: string;
+  clientId: string;
+  kind: "call" | "email" | "meeting" | "note";
+  at: ISODateTime;
+  summary: string;
+  by: Ref | null;
+}
+
+export type LeadRecord = Lead;
+
+/** A role as stored; how many users have it is counted when it's read. */
+export type RoleRecord = Omit<Role, "users">;
+
+export interface UserRecord {
   id: string;
   name: string;
-  units: Record<UnitStatus, number>;
+  email: string;
+  roleId: string;
+  /** The staff member this account is, for the company's own users. */
+  personId: string | null;
+  /** The client this account belongs to, for a client's users. */
+  clientId: string | null;
+  twoStep: boolean;
+  status: UserStatus;
+  lastActiveAt: ISODateTime | null;
+}
+
+export type AuditRecord = AuditEntry;
+
+/** Settings as stored. Numbering previews, approval rules and counts are worked out when read. */
+export interface SettingsRecord {
+  company: CompanyProfile;
+  finance: FinanceSettings;
+  escalateAfter48Hours: boolean;
+  notifications: NotificationRule[];
+  morningDigest: boolean;
+  security: SecuritySettings;
+  integrations: Integration[];
+}
+
+export interface FolderRecord {
+  id: string;
+  name: string;
+  parentId: string | null;
+  scope: "project" | "company";
+  projectId: string | null;
+}
+
+/** A document and every version of it, newest first. The first is the current one. */
+export interface DocumentRecord {
+  id: string;
+  folderId: string;
+  code: string;
+  name: string;
+  type: string;
+  status: DocumentStatus;
+  review: { reviewer: Ref; decidedAt: ISODateTime | null; note: string | null } | null;
+  versions: {
+    revision: string | null;
+    uploadedAt: ISODateTime;
+    uploadedBy: string;
+    size: number;
+    /** Base64. Null for the seeded files, which have no content; a download gets a stand-in. */
+    content: string | null;
+  }[];
 }
 
 export interface PersonRecord extends Ref {
   role: string;
+  phone: string | null;
+  employment: EmploymentType;
+  workplace: Workplace;
+}
+
+/**
+ * A supplier as stored. `openOrders` isn't here: it's counted from the
+ * purchase orders when it's read. The full account number stays on the
+ * server; only its last four digits are ever sent.
+ */
+export interface SupplierRecord {
+  id: string;
+  name: string;
+  category: string;
+  status: SupplierStatus;
+  contact: string | null;
+  phone: string | null;
+  email: string | null;
+  paymentTerms: string;
+  note: string | null;
+  bankAccount: { bankName: string; accountNumber: string } | null;
+  documents: SupplierDocument[];
+  /*
+   * Stand-ins for figures the backend will total itself: spend from the
+   * year's bills, the on-time rate from delivery dates against promised ones.
+   */
+  spendThisYear: Naira;
+  onTimeRate: number | null;
+}
+
+export interface QuoteRecord {
+  id: string;
+  supplierId: string;
+  unitPrice: Naira;
+  leadTimeDays: number;
+  paymentTerms: string;
+}
+
+/** A request for quotes. Its status, totals and scores are worked out when it's read. */
+export interface QuoteRequestRecord {
+  id: string;
+  code: string;
+  itemId: string | null;
+  description: string;
+  quantity: number;
+  unit: string;
+  project: Ref | null;
+  deliverTo: Ref | null;
+  neededBy: ISODate;
+  closesOn: ISODate;
+  /** The suppliers asked, by id. */
+  invited: string[];
+  quotes: QuoteRecord[];
+  award: { quoteId: string; purchaseOrder: { id: string; code: string } | null } | null;
+}
+
+/**
+ * A supplier's bill as stored: what it says and what it's against. The
+ * amount, the check against the order and the delivery, and the status are
+ * worked out when it's read (mocks/payables.ts).
+ */
+export interface SupplierBillRecord {
+  id: string;
+  number: string;
+  supplier: Ref;
+  receivedOn: ISODate;
+  dueOn: ISODate;
+  against:
+    | { kind: "purchase_order"; orderId: string; billedQuantity: number; billedUnitPrice: Naira }
+    | { kind: "hire"; code: string; days: number; dayRate: Naira }
+    | { kind: "subcontract"; code: string; valuation: string; certifiedBy: Ref; amount: Naira };
+  /** "open" until someone acts on it. Whether it's on hold follows from the check. */
+  state: "open" | "queried" | "scheduled" | "paid";
+  scheduledFor: ISODate | null;
+  paidOn: ISODate | null;
+  decidedBy: Ref | null;
+  decidedAt: ISODateTime | null;
 }
 
 export interface Db {
@@ -146,21 +343,59 @@ export interface Db {
   variationOrders: VariationOrder[];
   clients: Client[];
   invoices: InvoiceRecord[];
-  invoicing: InvoicingSettings;
+  /** What Settings doesn't decide; GET /invoicing/settings adds the rest from `settings`. */
+  invoicing: Pick<InvoicingSettings, "vatRate" | "paymentTerms" | "retentionRates">;
+  settings: SettingsRecord;
+  sessions: Session[];
+  /** Each site's plan for today, by project id. */
+  fieldPlans: Record<string, FieldTask[]>;
   stockItems: StockItem[];
   locations: StockLocation[];
   stock: StockLevelRecord[];
   stockMovements: StockMovement[];
-  suppliers: Supplier[];
-  purchasing: PurchasingSettings;
+  suppliers: SupplierRecord[];
+  /** The next payment run is worked out on each request, from the day. */
+  purchasing: Omit<PurchasingSettings, "nextPaymentRun">;
   materialRequests: MaterialRequest[];
   purchaseOrders: PurchaseOrder[];
-  /** The last number given out, per kind of document: PO-2026-0233, INV-2026-0149. */
-  sequences: { purchaseOrder: number; invoice: number };
+  quoteRequests: QuoteRequestRecord[];
+  supplierBills: SupplierBillRecord[];
+  /** The last number given out, per kind of document: PO-2026-0233, INV-2026-0149, TRF-0341, GRN-0907. */
+  sequences: {
+    purchaseOrder: number;
+    invoice: number;
+    transfer: number;
+    receipt: number;
+    quoteRequest: number;
+    equipment: number;
+    maintenance: number;
+    certification: number;
+    activity: number;
+    lead: number;
+    folder: number;
+    document: number;
+    role: number;
+    user: number;
+    audit: number;
+  };
   equipment: EquipmentRecord[];
   timesheets: TimesheetRecord[];
   certifications: CertificationRecord[];
+  /** Today's clock-ins. The real system keeps every day's; the mock has today's. */
+  clockIns: ClockInRecord[];
+  leave: LeaveRecord[];
   developments: DevelopmentRecord[];
+  /** Every unit, each development's in stacking-plan order. */
+  units: UnitRecord[];
+  clientActivity: ClientActivityRecord[];
+  leads: LeadRecord[];
+  /** The reports emailed to the signed-in user on Monday mornings. */
+  reportSchedules: ReportKey[];
+  folders: FolderRecord[];
+  documents: DocumentRecord[];
+  roles: RoleRecord[];
+  users: UserRecord[];
+  audit: AuditRecord[];
   cashFlow: CashFlowMonth[];
   notifications: Notification[];
 }
@@ -172,23 +407,145 @@ export function createSeed(now: Date): Db {
   const day = (offset: number) => lagosDay(now, offset);
   const at = (offset: number, time: string) => lagosAt(now, offset, time);
 
+  /*
+   * Where people work. Projects are named here as well as below, so people can
+   * be declared first: everything else refers to them.
+   */
+  const workplace = {
+    office: { kind: "office", id: "off_hq", name: "Head office" },
+    yard: { kind: "store", id: "loc_yard", name: "Central yard, Ikeja" },
+    lekki: { kind: "project", id: "prj_lekki", name: "Lekki Palms Residences" },
+    ikoyi: { kind: "project", id: "prj_ikoyi", name: "Ikoyi Crest Towers" },
+    maitama: { kind: "project", id: "prj_maitama", name: "Maitama Court" },
+    ibadan: { kind: "project", id: "prj_ibadan", name: "Ibadan Ring Road Plaza" },
+    yaba: { kind: "project", id: "prj_yaba", name: "Yaba Tech Hub fit-out" },
+  } satisfies Record<string, Workplace>;
+
+  const employee = (
+    id: string,
+    name: string,
+    role: string,
+    where: Workplace,
+    phone: string,
+    employment: EmploymentType = "staff",
+  ): PersonRecord => ({ id, name, role, phone, employment, workplace: where });
+
+  // From the Staff board, with the roles the other boards give them.
   const person = {
-    adaeze: { id: "usr_adaeze", name: "Adaeze Okafor", role: "Operations Director" },
-    chinedu: { id: "per_chinedu", name: "Chinedu Eze", role: "Project manager" },
-    folake: { id: "per_folake", name: "Folake Adeyemi", role: "Project manager" },
-    ibrahim: { id: "per_ibrahim", name: "Ibrahim Musa", role: "Site manager" },
-    kunle: { id: "per_kunle", name: "Kunle Ajayi", role: "Project manager" },
-    zainab: { id: "per_zainab", name: "Zainab Bello", role: "Fit-out lead" },
-    tolu: { id: "per_tolu", name: "Tolu Adebayo", role: "Site engineer" },
-    ifeanyi: { id: "per_ifeanyi", name: "Ifeanyi Okeke", role: "Site engineer" },
-    hauwa: { id: "per_hauwa", name: "Hauwa Sani", role: "Site engineer" },
-    ngozi: { id: "per_ngozi", name: "Ngozi Ume", role: "Quantity surveyor" },
-    musa: { id: "per_musa", name: "Musa Danladi", role: "HSE officer" },
-    bisi: { id: "per_bisi", name: "Bisi Alade", role: "Procurement officer" },
-    yusuf: { id: "per_yusuf", name: "Yusuf Bala", role: "Storekeeper" },
-    sunday: { id: "per_sunday", name: "Sunday Okon", role: "Foreman" },
-    emeka: { id: "per_emeka", name: "Emeka Obi", role: "Crane operator" },
-    yakubu: { id: "per_yakubu", name: "Yakubu Garba", role: "Plant operator" },
+    adaeze: employee(
+      "usr_adaeze",
+      "Adaeze Okafor",
+      "Operations Director",
+      workplace.office,
+      "0803 100 2201",
+    ),
+    chinedu: employee(
+      "per_chinedu",
+      "Chinedu Eze",
+      "Project manager",
+      workplace.lekki,
+      "0803 412 7781",
+    ),
+    folake: employee(
+      "per_folake",
+      "Folake Adeyemi",
+      "Project manager",
+      workplace.ikoyi,
+      "0805 220 1934",
+    ),
+    ibrahim: employee(
+      "per_ibrahim",
+      "Ibrahim Musa",
+      "Site manager",
+      workplace.maitama,
+      "0803 771 0452",
+    ),
+    kunle: employee(
+      "per_kunle",
+      "Kunle Ajayi",
+      "Project manager",
+      workplace.ibadan,
+      "0806 318 2207",
+    ),
+    zainab: employee("per_zainab", "Zainab Bello", "Fit-out lead", workplace.yaba, "0809 455 6610"),
+    tolu: employee("per_tolu", "Tolu Adebayo", "Site engineer", workplace.lekki, "0802 990 1145"),
+    ifeanyi: employee(
+      "per_ifeanyi",
+      "Ifeanyi Okeke",
+      "Site engineer",
+      workplace.yaba,
+      "0807 662 1180",
+    ),
+    hauwa: employee("per_hauwa", "Hauwa Sani", "Site engineer", workplace.maitama, "0806 552 7013"),
+    ngozi: employee(
+      "per_ngozi",
+      "Ngozi Ume",
+      "Quantity surveyor",
+      workplace.office,
+      "0803 564 2290",
+    ),
+    musa: employee("per_musa", "Musa Danladi", "HSE officer", workplace.lekki, "0807 213 8856"),
+    bisi: employee(
+      "per_bisi",
+      "Bisi Alade",
+      "Procurement officer",
+      workplace.office,
+      "0805 671 3302",
+    ),
+    yusuf: employee("per_yusuf", "Yusuf Bala", "Storekeeper", workplace.yard, "0808 120 4471"),
+    sunday: employee(
+      "per_sunday",
+      "Sunday Okon",
+      "Foreman",
+      workplace.lekki,
+      "0806 104 7719",
+      "contract",
+    ),
+    emeka: employee(
+      "per_emeka",
+      "Emeka Obi",
+      "Crane operator",
+      workplace.ikoyi,
+      "0808 330 1276",
+      "contract",
+    ),
+    yakubu: employee(
+      "per_yakubu",
+      "Yakubu Garba",
+      "Plant operator",
+      workplace.ibadan,
+      "0803 889 0461",
+    ),
+    samuel: employee(
+      "per_samuel",
+      "Samuel Etim",
+      "Crane operator",
+      workplace.lekki,
+      "0802 771 3390",
+      "contract",
+    ),
+    blessing: employee(
+      "per_blessing",
+      "Blessing Effiong",
+      "HR officer",
+      workplace.office,
+      "0802 417 6688",
+    ),
+    rukayat: employee(
+      "per_rukayat",
+      "Rukayat Bello",
+      "Sales executive",
+      workplace.office,
+      "0805 902 4417",
+    ),
+    nnaji: employee(
+      "per_nnaji",
+      "Ifeanyi Nnaji",
+      "Telehandler operator",
+      workplace.yaba,
+      "0807 905 3321",
+      "casual",
+    ),
   } satisfies Record<string, PersonRecord>;
 
   // From the Clients board.
@@ -1350,21 +1707,150 @@ export function createSeed(now: Date): Db {
     }),
   ];
 
-  const invoicing: InvoicingSettings = {
+  const invoicing: Db["invoicing"] = {
     vatRate,
     paymentTerms: [7, 14, 30, 45],
-    defaultPaymentTermsDays: 30,
     retentionRates: [0, 0.05, 0.1],
-    // Left for the company to fill in under Settings, as the design does.
+  };
+
+  /*
+   * The Settings board. The company's legal details are left for the company
+   * to fill in, as the design does; invoices show placeholders until then.
+   */
+  const notification = (
+    key: string,
+    event: string,
+    audience: string,
+    [inApp, email, sms]: [boolean, boolean, boolean],
+  ): NotificationRule => ({ key, event, audience, channels: { inApp, email, sms } });
+  const integration = (key: string, name: string, description: string, connected: boolean) => ({
+    key,
+    name,
+    description,
+    connected,
+  });
+  const settings: SettingsRecord = {
     company: {
       tradingName: "Brick By Brick",
       legalName: null,
       rcNumber: null,
       tin: null,
       address: null,
+      phone: null,
+      accountsEmail: "accounts@brickbybrick.example",
       bank: null,
+      logo: null,
     },
+    finance: {
+      yearStartMonth: 1,
+      defaultPaymentTermsDays: 30,
+      defaultRetentionRate: 0.05,
+      chargeVat: true,
+      withholdingTax: true,
+    },
+    escalateAfter48Hours: true,
+    notifications: [
+      notification("approval", "Approval needed", "The approver", [true, true, false]),
+      notification("low_stock", "Stock below reorder level", "Storekeeper and project manager", [
+        true,
+        true,
+        false,
+      ]),
+      notification("overdue", "Invoice overdue", "Accountant", [true, true, false]),
+      notification("certificate", "Certificate expiring in 30 days", "HR officer and the person", [
+        true,
+        true,
+        true,
+      ]),
+      notification("site_report", "Daily site report submitted", "Project manager", [
+        true,
+        false,
+        false,
+      ]),
+      notification("service", "Equipment service due", "Site manager and the yard", [
+        true,
+        true,
+        false,
+      ]),
+      notification("incident", "Safety incident reported", "HSE officer and directors", [
+        true,
+        true,
+        true,
+      ]),
+    ],
+    morningDigest: true,
+    security: {
+      requireTwoStep: true,
+      singleSignOn: false,
+      geofencedClockIn: true,
+      idleTimeoutMinutes: 30,
+    },
+    integrations: [
+      integration(
+        "email",
+        "Email sending",
+        "Invoices, statements and alerts go out from accounts@brickbybrick.example",
+        true,
+      ),
+      integration(
+        "bank",
+        "Bank statement import",
+        "Match incoming payments to invoices from a CSV or MT940 file",
+        false,
+      ),
+      integration(
+        "accounting",
+        "Accounting export",
+        "Send invoices, bills and payments to your accounting package",
+        true,
+      ),
+      integration("sms", "SMS alerts", "Urgent alerts by text for people on site", false),
+      integration(
+        "field",
+        "Field app",
+        "Clock-ins, daily reports and photos from site phones",
+        true,
+      ),
+    ],
   };
+  // The Today board's plan for Lekki Palms, and a shorter one for Ikoyi Crest.
+  const task = (id: string, label: string, when: string | null, done = false): FieldTask => ({
+    id,
+    label,
+    when,
+    done,
+  });
+  const fieldPlans: Record<string, FieldTask[]> = {
+    prj_lekki: [
+      task("tsk_1", "Toolbox talk: working at height", "07:30", true),
+      task("tsk_2", "Blockwork level 5, east side", "All day"),
+      task("tsk_3", "Rebar check, level 6 beams", "11:00"),
+      task("tsk_4", "Prepare for the roof inspection", "PM"),
+    ],
+    prj_ikoyi: [
+      task("tsk_5", "Pre-pour check, level 10 slab", "08:00"),
+      task("tsk_6", "Concrete pump booked for the pour", "All day"),
+    ],
+  };
+
+  const sessions: Session[] = [
+    {
+      id: "ses_current",
+      device: "Edge on Windows",
+      location: "Ikeja, Lagos",
+      current: true,
+      signedInAt: at(0, "08:12"),
+      lastActiveAt: now.toISOString(),
+    },
+    {
+      id: "ses_phone",
+      device: "Field app on Android",
+      location: "Lekki, Lagos",
+      current: false,
+      signedInAt: at(-6, "07:02"),
+      lastActiveAt: new Date(now.getTime() - 2 * 3_600_000).toISOString(),
+    },
+  ];
 
   // The catalogue: what the company stocks, valued at the last price paid.
   const itemRows: [string, string, string, string, Naira][] = [
@@ -1433,31 +1919,282 @@ export function createSeed(now: Date): Db {
     }),
   );
 
-  // From the Suppliers board.
-  const supplierRows: [string, string, string, Supplier["status"]][] = [
-    ["sup_northgate", "Northgate Cement Distributors", "Cement & aggregates", "approved"],
-    ["sup_apex", "Apex Steel Ltd", "Steel", "approved"],
-    ["sup_lagoon", "Lagoon Aggregates", "Cement & aggregates", "under_review"],
-    ["sup_coastline", "Coastline Building Supplies", "General & formwork", "approved"],
-    ["sup_unity", "Unity Timber & Sawmill", "General & formwork", "blocked"],
-    ["sup_skyline", "Skyline Lifting Ltd", "Plant hire", "approved"],
-    ["sup_lagosplant", "Lagos Plant Rental", "Plant hire", "approved"],
-    ["sup_readymix", "Readymix Pump Services", "Plant hire", "approved"],
-    ["sup_aqua", "Aqua MEP Services Ltd", "Subcontractor", "approved"],
-    ["sup_prime", "Prime Roofing Co.", "Subcontractor", "under_review"],
+  /*
+   * From the Suppliers board, plus Metro Roofing Sheets: a new supplier,
+   * not yet vetted, that quoted for RFQ-0093. Tax clearance certificates run
+   * for the calendar year; supplier agreements are renewed yearly.
+   */
+  const docs = (taxClearance: number | null, agreement: number | null): SupplierDocument[] => [
+    { kind: "incorporation", expiresOn: null },
+    ...(taxClearance === null
+      ? []
+      : [{ kind: "tax_clearance" as const, expiresOn: day(taxClearance) }]),
+    ...(agreement === null ? [] : [{ kind: "agreement" as const, expiresOn: day(agreement) }]),
   ];
-  const suppliers: Supplier[] = supplierRows.map(([id, name, category, status]) => ({
+  const vendor = (
+    id: string,
+    name: string,
+    category: string,
+    status: SupplierStatus,
+    contact: string | null,
+    phone: string | null,
+    email: string | null,
+    paymentTerms: string,
+    spendMillions: number,
+    onTimeRate: number | null,
+    bank: [bankName: string, accountNumber: string] | null,
+    documents: SupplierDocument[],
+    note: string | null,
+  ): SupplierRecord => ({
     id,
     name,
     category,
     status,
-  }));
+    contact,
+    phone,
+    email,
+    paymentTerms,
+    note,
+    bankAccount: bank && { bankName: bank[0], accountNumber: bank[1] },
+    documents,
+    spendThisYear: spendMillions * MILLION,
+    onTimeRate,
+  });
+  const suppliers: SupplierRecord[] = [
+    vendor(
+      "sup_northgate",
+      "Northgate Cement Distributors",
+      "Cement & aggregates",
+      "approved",
+      "Ibukun Salami, Key accounts",
+      "0803 210 4471",
+      "orders@northgatecement.example",
+      "Net 30",
+      142.6,
+      0.94,
+      ["Zenith Bank", "1014624471"],
+      docs(50, 220),
+      "Main cement supplier. Delivers to the central yard and Lekki Palms twice a week.",
+    ),
+    vendor(
+      "sup_apex",
+      "Apex Steel Ltd",
+      "Steel",
+      "approved",
+      "Musa Ahmed, Sales manager",
+      "0805 118 9024",
+      "sales@apexsteel.example",
+      "Net 45",
+      318.4,
+      0.88,
+      ["Access Bank", "0692219024"],
+      docs(50, 160),
+      "Rebar and mesh. Mill certificates supplied with every delivery.",
+    ),
+    vendor(
+      "sup_lagoon",
+      "Lagoon Aggregates",
+      "Cement & aggregates",
+      "under_review",
+      "Peter Okoro, Dispatch",
+      "0806 442 1180",
+      "dispatch@lagoonaggregates.example",
+      "Net 14",
+      41.2,
+      0.79,
+      ["First Bank", "3087741180"],
+      docs(50, 12),
+      "Granite and sand. Three late deliveries this quarter, so it's under review.",
+    ),
+    vendor(
+      "sup_coastline",
+      "Coastline Building Supplies",
+      "General & formwork",
+      "approved",
+      "Grace Udo, Accounts",
+      "0802 776 3091",
+      "accounts@coastlinesupplies.example",
+      "Net 30",
+      36.9,
+      0.97,
+      ["GTBank", "0158803091"],
+      docs(50, 280),
+      "Plywood, timber, fixings and roofing sheets.",
+    ),
+    vendor(
+      "sup_unity",
+      "Unity Timber & Sawmill",
+      "General & formwork",
+      "blocked",
+      "Chidi Okafor, Sales",
+      "0808 114 6620",
+      null,
+      "Net 7",
+      3.1,
+      0.61,
+      ["UBA", "2044186620"],
+      docs(-45, 90),
+      "Blocked: its tax clearance certificate has expired. No new orders until it's renewed.",
+    ),
+    vendor(
+      "sup_skyline",
+      "Skyline Lifting Ltd",
+      "Plant hire",
+      "approved",
+      "Daniel Eke, Hire desk",
+      "0809 300 5512",
+      "hire@skylinelifting.example",
+      "Monthly in arrears",
+      92.4,
+      1,
+      ["Stanbic IBTC", "0031275512"],
+      docs(50, 190),
+      "Tower crane TC-1 on hire at Ikoyi Crest Towers, with its operator.",
+    ),
+    vendor(
+      "sup_lagosplant",
+      "Lagos Plant Rental",
+      "Plant hire",
+      "approved",
+      "Sola Lawal, Hire desk",
+      "0803 905 2208",
+      "hire@lagosplant.example",
+      "Monthly in arrears",
+      18.7,
+      0.92,
+      ["Fidelity Bank", "6120552208"],
+      docs(50, 240),
+      "Telehandler on hire at Yaba Tech Hub.",
+    ),
+    vendor(
+      "sup_readymix",
+      "Readymix Pump Services",
+      "Plant hire",
+      "approved",
+      "Aliyu Garba, Operations",
+      "0807 661 4430",
+      "bookings@readymixpump.example",
+      "Net 14",
+      24.1,
+      0.96,
+      ["Zenith Bank", "1017724430"],
+      docs(50, 130),
+      "Concrete pump with operator, booked per pour.",
+    ),
+    vendor(
+      "sup_aqua",
+      "Aqua MEP Services Ltd",
+      "Subcontractor",
+      "approved",
+      "Engr. Bola Ige, Director",
+      "0802 551 7763",
+      "projects@aquamep.example",
+      "Monthly valuation",
+      126,
+      0.9,
+      ["Access Bank", "0698017763"],
+      docs(50, 300),
+      "Plumbing and electrical subcontractor on Lekki Palms.",
+    ),
+    vendor(
+      "sup_prime",
+      "Prime Roofing Co.",
+      "Subcontractor",
+      "under_review",
+      "Kayode Fashola, Owner",
+      "0806 207 8845",
+      "prime.roofing@mail.example",
+      "Monthly valuation",
+      22.8,
+      0.75,
+      ["Wema Bank", "0233458845"],
+      docs(50, 20),
+      "Two roof trusses were rejected at Lekki Palms; replacements are promised this week.",
+    ),
+    // Subcontractors already on sites, so every one on a project is a supplier too.
+    vendor(
+      "sup_apexformwork",
+      "Apex Formwork Ltd",
+      "Subcontractor",
+      "approved",
+      "Tunde Bakare, Contracts manager",
+      "0803 664 2219",
+      "contracts@apexformwork.example",
+      "Monthly valuation",
+      84.5,
+      0.91,
+      ["Zenith Bank", "1012552219"],
+      docs(50, 210),
+      "Formwork and falsework on Ikoyi Crest Towers.",
+    ),
+    vendor(
+      "sup_capital",
+      "Capital Finishes Ltd",
+      "Subcontractor",
+      "approved",
+      "Rukayat Bello, Director",
+      "0805 771 3348",
+      "office@capitalfinishes.example",
+      "Monthly valuation",
+      19.2,
+      0.88,
+      ["GTBank", "0157713348"],
+      docs(50, 150),
+      "Painting and tiling at Maitama Court.",
+    ),
+    vendor(
+      "sup_deep",
+      "Deep Foundations Ltd",
+      "Subcontractor",
+      "approved",
+      "Engr. Kola Ade, Projects",
+      "0802 330 9914",
+      "projects@deepfoundations.example",
+      "Monthly valuation",
+      61.7,
+      0.85,
+      ["Access Bank", "0693309914"],
+      docs(50, 260),
+      "Piling and pile caps at Ibadan Ring Road Plaza.",
+    ),
+    vendor(
+      "sup_metro",
+      "Metro Roofing Sheets",
+      "General & formwork",
+      "under_review",
+      "Femi Balogun, Sales",
+      "0809 442 7716",
+      "sales@metroroofing.example",
+      "50% upfront",
+      0,
+      null,
+      null,
+      docs(null, null),
+      "New supplier. Quoted for RFQ-0093; its documents haven't been checked yet.",
+    ),
+  ];
   const supplier = (id: string): Ref => ref(suppliers.find((entry) => entry.id === id)!);
 
-  const purchasing: PurchasingSettings = {
+  const purchasing: Db["purchasing"] = {
     vatRate: 0.075,
     approvalThreshold: 5_000_000,
     approver: ref(person.adaeze),
+    supplierCategories: [
+      "Cement & aggregates",
+      "Steel",
+      "General & formwork",
+      "Plant hire",
+      "Subcontractor",
+    ],
+    supplierPaymentTerms: [
+      "Net 7",
+      "Net 14",
+      "Net 30",
+      "Net 45",
+      "Monthly in arrears",
+      "Monthly valuation",
+      "50% upfront",
+    ],
   };
 
   const request = (
@@ -1482,6 +2219,7 @@ export function createSeed(now: Date): Db {
     status: "pending",
     decidedBy: null,
     decidedAt: null,
+    transfer: null,
   });
   const materialRequests: MaterialRequest[] = [
     request(
@@ -1538,6 +2276,8 @@ export function createSeed(now: Date): Db {
       status: "approved",
       decidedBy: ref(person.adaeze),
       decidedAt: at(-6, "14:05"),
+      // Sent from the yard the next morning (TRF-0338 below).
+      transfer: { code: "TRF-0338", from: store.yard, at: at(-5, "08:30") },
     },
   ];
 
@@ -1614,6 +2354,18 @@ export function createSeed(now: Date): Db {
       null,
     ),
     order(
+      "PO-2026-0221",
+      "sup_northgate",
+      store.lekki,
+      [line("CEM-425", 750, 9_700, 750)],
+      "received",
+      person.bisi,
+      [-24, "11:30"],
+      -18,
+      null,
+      [-24, "15:10"],
+    ),
+    order(
       "PO-2026-0229",
       "sup_coastline",
       store.yard,
@@ -1625,6 +2377,166 @@ export function createSeed(now: Date): Db {
       null,
       [-14, "16:00"],
     ),
+  ];
+
+  const quote = (
+    id: string,
+    supplierId: string,
+    unitPrice: Naira,
+    leadTimeDays: number,
+    paymentTerms: string,
+  ): QuoteRecord => ({ id, supplierId, unitPrice, leadTimeDays, paymentTerms });
+  const quoteRequests: QuoteRequestRecord[] = [
+    {
+      id: "rfq_0093",
+      code: "RFQ-0093",
+      itemId: item("ROF-AL55").id,
+      description: "Long-span aluminium roofing 0.55mm",
+      quantity: 2_400,
+      unit: "m²",
+      project: p("LPR"),
+      deliverTo: store.lekki,
+      neededBy: day(17),
+      closesOn: day(-1),
+      invited: ["sup_coastline", "sup_prime", "sup_metro"],
+      quotes: [
+        quote("qte_0093_1", "sup_coastline", 7_150, 5, "Net 30"),
+        quote("qte_0093_2", "sup_prime", 6_980, 10, "Net 14"),
+        quote("qte_0093_3", "sup_metro", 7_320, 3, "50% upfront"),
+      ],
+      award: null,
+    },
+    {
+      id: "rfq_0092",
+      code: "RFQ-0092",
+      itemId: item("FIN-EM20").id,
+      description: "Emulsion paint (20L)",
+      quantity: 120,
+      unit: "pails",
+      project: p("MTC"),
+      deliverTo: store.maitama,
+      neededBy: day(20),
+      closesOn: day(2),
+      invited: ["sup_coastline", "sup_northgate", "sup_lagoon"],
+      quotes: [
+        quote("qte_0092_1", "sup_coastline", 37_400, 4, "Net 30"),
+        quote("qte_0092_2", "sup_northgate", 38_900, 6, "Net 30"),
+      ],
+      award: null,
+    },
+    {
+      id: "rfq_0090",
+      code: "RFQ-0090",
+      itemId: item("FIN-T60").id,
+      description: "Porcelain tiles 60×60",
+      quantity: 900,
+      unit: "m²",
+      project: p("ICT"),
+      deliverTo: store.ikoyi,
+      neededBy: day(-6),
+      closesOn: day(-20),
+      invited: ["sup_coastline", "sup_northgate", "sup_lagoon"],
+      quotes: [
+        quote("qte_0090_1", "sup_coastline", 11_200, 6, "Net 30"),
+        quote("qte_0090_2", "sup_northgate", 11_650, 7, "Net 30"),
+        quote("qte_0090_3", "sup_lagoon", 10_900, 14, "Net 14"),
+      ],
+      award: {
+        quoteId: "qte_0090_1",
+        purchaseOrder: { id: "po_0224", code: "PO-2026-0224" },
+      },
+    },
+  ];
+
+  // From the Suppliers board's Bills to pay.
+  const supplierBills: SupplierBillRecord[] = [
+    {
+      id: "bil_ncd_55120",
+      number: "NCD-55120",
+      supplier: supplier("sup_northgate"),
+      receivedOn: day(-10),
+      dueOn: day(4),
+      against: {
+        kind: "purchase_order",
+        orderId: "po_0221",
+        billedQuantity: 750,
+        billedUnitPrice: 9_700,
+      },
+      state: "open",
+      scheduledFor: null,
+      paidOn: null,
+      decidedBy: null,
+      decidedAt: null,
+    },
+    // Billed for all 60 t; only 30 t have arrived (see PO-2026-0231).
+    {
+      id: "bil_la_2207",
+      number: "LA-2207",
+      supplier: supplier("sup_lagoon"),
+      receivedOn: day(-3),
+      dueOn: day(8),
+      against: {
+        kind: "purchase_order",
+        orderId: "po_0231",
+        billedQuantity: 60,
+        billedUnitPrice: 32_000,
+      },
+      state: "open",
+      scheduledFor: null,
+      paidOn: null,
+      decidedBy: null,
+      decidedAt: null,
+    },
+    {
+      id: "bil_sll_1045",
+      number: "SLL-1045",
+      supplier: supplier("sup_skyline"),
+      receivedOn: day(-2),
+      dueOn: day(10),
+      against: { kind: "hire", code: "HIRE-0012", days: 31, dayRate: 385_000 },
+      state: "open",
+      scheduledFor: null,
+      paidOn: null,
+      decidedBy: null,
+      decidedAt: null,
+    },
+    {
+      id: "bil_ams_val_04",
+      number: "AMS-VAL-04",
+      supplier: supplier("sup_aqua"),
+      receivedOn: day(-5),
+      dueOn: day(13),
+      against: {
+        kind: "subcontract",
+        code: "SUB-LPR-004",
+        valuation: "Valuation 4",
+        certifiedBy: ref(person.ngozi),
+        amount: 18_460_000,
+      },
+      state: "open",
+      scheduledFor: null,
+      paidOn: null,
+      decidedBy: null,
+      decidedAt: null,
+    },
+    {
+      id: "bil_cbs_9931",
+      number: "CBS-9931",
+      supplier: supplier("sup_coastline"),
+      receivedOn: day(-1),
+      dueOn: day(18),
+      against: {
+        kind: "purchase_order",
+        orderId: "po_0229",
+        billedQuantity: 200,
+        billedUnitPrice: 28_500,
+      },
+      state: "open",
+      scheduledFor: null,
+      paidOn: null,
+      decidedBy: null,
+      decidedAt: null,
+    },
   ];
 
   const movement = (
@@ -1727,159 +2639,1604 @@ export function createSeed(now: Date): Db {
       person.bisi,
       [-9, "11:00"],
     ),
+    movement(
+      "TRF-0338",
+      "transfer",
+      "MAS-B9",
+      2_000,
+      store.yard.name,
+      store.lekki.name,
+      "MR-0408",
+      person.yusuf,
+      [-5, "08:30"],
+    ),
   ];
 
-  const service = (offset: number, description: string) => ({ dueOn: day(offset), description });
+  /*
+   * The board's register. Usage is generated for the last 14 days from a
+   * machine's typical day (hours) and how much diesel it burns an hour; a
+   * Sunday is a rest day. The maintenance logs are the board's.
+   */
+  const site = (id: string): EquipmentLocation => {
+    const project = projects.find((entry) => entry.id === id)!;
+    return { kind: "project", id: project.id, name: project.name };
+  };
+  const yard: EquipmentLocation = { kind: "store", ...store.yard };
+  const hirer = (id: string): Ref => {
+    const vendor = suppliers.find((entry) => entry.id === id)!;
+    return { id: vendor.id, name: vendor.name };
+  };
+  const service = (offset: number, description: string, dueAtReading: number | null = null) => ({
+    dueOn: day(offset),
+    description,
+    dueAtReading,
+  });
+  const hours = (reading: number) => ({ reading, unit: "hours" as const });
+  /** A typical day's hours (0 for idle), diesel litres an hour, and the last day it worked. */
+  const worked = (typical: number, burn: number, lastOffset = 0): EquipmentUsageDay[] => {
+    if (typical === 0) return [];
+    return Array.from({ length: 14 }, (_, index) => {
+      const offset = index - 13;
+      const date = day(offset);
+      const sunday = new Date(`${date}T12:00:00Z`).getUTCDay() === 0;
+      const hours =
+        sunday || offset > lastOffset
+          ? 0
+          : Math.max(0, Math.min(10, typical + ((index * 7 + typical * 3) % 5) - 2));
+      return { date, hours, litres: Math.round(hours * burn) };
+    }).filter((entry) => entry.hours > 0);
+  };
+  let logged = 0;
+  const entry = (
+    offset: number,
+    kind: MaintenanceEntry["kind"],
+    description: string,
+    by: string | null = null,
+    cost: Naira | null = null,
+  ): MaintenanceEntry => ({
+    id: `mnt_${String(++logged).padStart(3, "0")}`,
+    date: day(offset),
+    kind,
+    description,
+    by,
+    cost,
+  });
+
+  const machine = (
+    record: Omit<EquipmentRecord, "hiredFrom" | "repair" | "usage" | "maintenance"> &
+      Partial<Pick<EquipmentRecord, "hiredFrom" | "repair" | "usage" | "maintenance">>,
+  ): EquipmentRecord => ({
+    hiredFrom: null,
+    repair: null,
+    usage: [],
+    maintenance: [],
+    ...record,
+  });
+
   const equipment: EquipmentRecord[] = [
-    {
+    machine({
       id: "eqp_001",
       code: "EQ-001",
       name: "Tower crane 8t",
       status: "in_use",
-      location: "Ikoyi Crest Towers",
+      location: site("prj_ikoyi"),
+      hiredFrom: hirer("sup_skyline"),
+      dayRate: 385_000,
+      operator: "Emeka Obi",
+      meter: hours(3_420),
       nextService: service(16, "Monthly inspection"),
-    },
-    {
+      note: "Serving levels 9 and 10. Load test certificate valid to March next year.",
+      usage: worked(9, 0),
+      maintenance: [
+        entry(-14, "service", "Monthly inspection passed", "Skyline Lifting inspector"),
+      ],
+    }),
+    machine({
       id: "eqp_002",
       code: "EQ-002",
       name: "Tower crane 6t",
       status: "in_use",
-      location: "Lekki Palms Residences",
+      location: site("prj_lekki"),
+      dayRate: 38_000,
+      operator: "Samuel Etim",
+      meter: hours(5_880),
       nextService: service(8, "Monthly inspection"),
-    },
-    {
+      note: "Jib extended for the roof truss lifts this week.",
+      usage: worked(8, 0),
+    }),
+    machine({
       id: "eqp_003",
       code: "EQ-003",
       name: "Concrete pump 36m",
       status: "in_use",
-      location: "Ikoyi Crest Towers",
+      location: site("prj_ikoyi"),
+      hiredFrom: hirer("sup_readymix"),
+      dayRate: 210_000,
+      operator: "Supplied with the pump",
+      meter: hours(1_210),
       nextService: service(24, "Service"),
-    },
-    {
+      note: "Booked through the level 10 slab pour.",
+      usage: worked(5, 14),
+    }),
+    machine({
       id: "eqp_004",
       code: "EQ-004",
       name: "Excavator 20t",
       status: "in_use",
-      location: "Ibadan Ring Road Plaza",
-      nextService: service(2, "250-hour service"),
-    },
-    {
+      location: site("prj_ibadan"),
+      dayRate: 62_000,
+      operator: "Yakubu Garba",
+      meter: hours(5_236),
+      nextService: service(2, "250-hour service", 5_250),
+      note: "Excavating for the retaining wall, grid lines A to D.",
+      usage: worked(7, 17),
+      maintenance: [
+        entry(
+          -24,
+          "service",
+          "250-hour service: oil, fuel and hydraulic filters",
+          "Yakubu Garba",
+          186_000,
+        ),
+        entry(-73, "repair", "Left track tension adjusted", "Site fitter"),
+        entry(-88, "service", "250-hour service: oil and filters", null, 172_500),
+      ],
+    }),
+    machine({
       id: "eqp_005",
       code: "EQ-005",
       name: "Backhoe loader",
       status: "available",
-      location: "Central yard, Ikeja",
+      location: yard,
+      dayRate: 41_000,
+      operator: null,
+      meter: hours(7_912),
       nextService: service(34, "Service"),
-    },
-    {
+      note: "Reserved for Ajah Gardens Phase II.",
+    }),
+    machine({
       id: "eqp_006",
       code: "EQ-006",
       name: "Generator 100 kVA",
       status: "in_use",
-      location: "Lekki Palms Residences",
+      location: site("prj_lekki"),
+      dayRate: 24_000,
+      operator: "Site electrician",
+      meter: hours(11_204),
       nextService: service(7, "Oil and filters"),
-    },
-    {
+      note: "Primary site power. Diesel use averages 160 litres a day.",
+      usage: worked(10, 16),
+      maintenance: [entry(-22, "service", "Oil and filters", "Site electrician", 64_000)],
+    }),
+    machine({
       id: "eqp_007",
       code: "EQ-007",
       name: "Generator 60 kVA",
       status: "in_use",
-      location: "Maitama Court",
+      location: site("prj_maitama"),
+      dayRate: 17_500,
+      operator: "Site electrician",
+      meter: hours(8_850),
       nextService: service(22, "Service"),
-    },
-    {
+      note: "Backup since grid supply reached towers 1 to 4.",
+      usage: worked(3, 11),
+    }),
+    machine({
       id: "eqp_008",
       code: "EQ-008",
       name: "Concrete mixer 350L",
       status: "in_use",
-      location: "Lekki Palms Residences",
+      location: site("prj_lekki"),
+      dayRate: 6_500,
+      operator: "Sunday Okon",
+      meter: hours(2_310),
       nextService: service(49, "Service"),
-    },
-    {
+      note: "Used for blockwork mortar and small pours.",
+      usage: worked(6, 2),
+    }),
+    machine({
       id: "eqp_009",
       code: "EQ-009",
       name: "Dumper 6t",
       status: "maintenance",
-      location: "Ibadan Ring Road Plaza",
+      location: site("prj_ibadan"),
+      dayRate: 19_000,
+      operator: null,
+      meter: hours(4_402),
       nextService: null,
-    },
-    {
+      repair: { reason: "Hydraulic hose on the tipping ram. Parts collected.", backOn: day(3) },
+      note: "Hydraulic hose failure on the tipping ram.",
+      usage: worked(2, 6, -3),
+      maintenance: [
+        entry(-2, "breakdown", "Hydraulic hose failure on the tipping ram", "Kunle Ajayi"),
+        entry(-38, "service", "250-hour service: oil and filters", null, 98_000),
+      ],
+    }),
+    machine({
       id: "eqp_010",
       code: "EQ-010",
       name: "Telehandler 4t",
       status: "in_use",
-      location: "Yaba Tech Hub fit-out",
+      location: site("prj_yaba"),
+      hiredFrom: hirer("sup_lagosplant"),
+      dayRate: 145_000,
+      operator: "Ifeanyi Nnaji",
+      meter: hours(640),
       nextService: service(13, "Service"),
-    },
-    {
+      note: "Lifting ductwork and plant to roof level.",
+      usage: worked(6, 9),
+    }),
+    machine({
       id: "eqp_011",
       code: "EQ-011",
       name: "Plate compactor",
       status: "available",
-      location: "Central yard, Ikeja",
+      location: yard,
+      dayRate: 4_000,
+      operator: null,
+      meter: hours(1_118),
       nextService: service(36, "Service"),
-    },
-    {
+      note: "Ready to dispatch.",
+    }),
+    machine({
       id: "eqp_012",
       code: "EQ-012",
       name: "Scaffold set (600 m²)",
       status: "in_use",
-      location: "Lekki Palms Residences",
+      location: site("prj_lekki"),
+      dayRate: 12_000,
+      operator: "Scaffold team",
+      meter: null,
       nextService: service(4, "Weekly inspection"),
-    },
+      note: "Erected to lift 3 on the north and east elevations.",
+    }),
+    machine({
+      id: "eqp_013",
+      code: "EQ-013",
+      name: "Total station",
+      status: "available",
+      location: yard,
+      dayRate: null,
+      operator: "Survey team",
+      meter: null,
+      nextService: service(64, "Calibration"),
+      note: "Set-out kit with tripod and prism pole.",
+    }),
+    machine({
+      id: "eqp_014",
+      code: "EQ-014",
+      name: "Tipper truck 30t",
+      status: "out_of_service",
+      location: yard,
+      dayRate: 55_000,
+      operator: null,
+      meter: { reading: 18_940, unit: "km" },
+      nextService: null,
+      repair: { reason: "Gearbox rebuild, waiting on parts.", backOn: null },
+      note: "Gearbox failure. A rebuild is quoted at ₦2.4m; replacing it is under review.",
+      maintenance: [
+        entry(-9, "breakdown", "Gearbox failure; towed to the yard workshop", "Musa Danladi"),
+        entry(-54, "repair", "Front brake pads replaced", "Yard workshop", 145_000),
+      ],
+    }),
   ];
 
+  // Last week's, submitted from site. Rates are an hour; overtime is paid at 1.5 times.
+  const lastWeek = shiftDay(mondayOf(day(0)), -7);
+  const projectRef = (id: string): Ref => ref(projects.find((entry) => entry.id === id)!);
   const timesheet = (
     id: string,
     title: string,
+    site: string,
+    [regularHours, overtimeHours, hourlyRate]: [number, number, Naira],
     by: Ref,
-    offset: number,
     time: string,
-  ): TimesheetRecord => ({ id, title, submittedBy: ref(by), submittedAt: at(offset, time) });
+  ): TimesheetRecord => ({
+    id,
+    title,
+    site: projectRef(site),
+    weekOf: lastWeek,
+    regularHours,
+    overtimeHours,
+    hourlyRate,
+    submittedBy: ref(by),
+    submittedAt: at(-1, time),
+    status: "pending",
+    decidedBy: null,
+    decidedAt: null,
+    query: null,
+  });
   const timesheets: TimesheetRecord[] = [
-    timesheet("TS-1", "Masonry crew A (22)", person.sunday, -1, "18:00"),
-    timesheet("TS-2", "Steel fixers (14)", person.folake, -1, "18:05"),
-    timesheet("TS-3", "Carpenters & formwork (11)", person.folake, -1, "18:06"),
-    timesheet("TS-4", "Finishing crew (12)", person.ibrahim, -1, "17:50"),
-    timesheet("TS-5", "Groundworks crew (9)", person.kunle, -1, "17:45"),
-    timesheet("TS-6", "Emeka Obi, crane operator", person.folake, -1, "18:07"),
-    timesheet("TS-7", "Yakubu Garba, plant operator", person.kunle, -1, "17:46"),
+    timesheet("ts_1", "Masonry crew A (22)", "prj_lekki", [968, 64, 3_200], person.sunday, "18:00"),
+    timesheet("ts_2", "Steel fixers (14)", "prj_ikoyi", [616, 112, 3_500], person.folake, "18:05"),
+    timesheet(
+      "ts_3",
+      "Carpenters & formwork (11)",
+      "prj_ikoyi",
+      [484, 38, 3_375],
+      person.folake,
+      "18:06",
+    ),
+    timesheet(
+      "ts_4",
+      "Finishing crew (12)",
+      "prj_maitama",
+      [528, 0, 3_000],
+      person.ibrahim,
+      "17:50",
+    ),
+    timesheet(
+      "ts_5",
+      "Groundworks crew (9)",
+      "prj_ibadan",
+      [396, 22, 3_000],
+      person.kunle,
+      "17:45",
+    ),
+    timesheet(
+      "ts_6",
+      "Emeka Obi, crane operator",
+      "prj_ikoyi",
+      [44, 12, 4_300],
+      person.folake,
+      "18:07",
+    ),
+    timesheet(
+      "ts_7",
+      "Yakubu Garba, plant operator",
+      "prj_ibadan",
+      [44, 6, 4_200],
+      person.kunle,
+      "17:46",
+    ),
   ];
 
+  const certificate = (
+    id: string,
+    holder: Ref,
+    name: string,
+    expiresOn: ISODate | null,
+  ): CertificationRecord => ({ id, person: ref(holder), name, expiresOn, remindedAt: null });
   const certifications: CertificationRecord[] = [
-    { id: "crt_1", person: ref(person.tolu), name: "Working at height", expiresOn: day(9) },
-    { id: "crt_2", person: ref(person.sunday), name: "Working at height", expiresOn: day(14) },
-    { id: "crt_3", person: ref(person.emeka), name: "Working at height", expiresOn: day(19) },
-    { id: "crt_4", person: ref(person.emeka), name: "Tower crane operation", expiresOn: day(160) },
-    {
-      id: "crt_5",
-      person: ref(person.yakubu),
-      name: "Plant operation (excavator)",
-      expiresOn: day(210),
-    },
+    certificate("crt_1", person.tolu, "Working at height", day(9)),
+    certificate("crt_2", person.sunday, "Working at height", day(14)),
+    certificate("crt_3", person.emeka, "Working at height", day(19)),
+    certificate("crt_4", person.emeka, "Tower crane operator licence", day(160)),
+    certificate("crt_5", person.yakubu, "Excavator operator", day(210)),
+    certificate("crt_6", person.samuel, "Working at height", day(44)),
+    certificate("crt_7", person.samuel, "Tower crane operator licence", day(300)),
+    certificate("crt_8", person.musa, "NEBOSH International General", null),
+    certificate("crt_9", person.nnaji, "Telehandler operator", day(-40)),
+    certificate("crt_10", person.tolu, "First aid at work", day(120)),
   ];
 
+  /*
+   * Today's clock-ins. The headcounts on each site add up to its crew on site
+   * above (48 at Lekki Palms, 71 at Ikoyi Crest…), so the dashboard, the
+   * projects and Staff agree. Sites start at 07:30.
+   */
+  let clocked = 0;
+  const clockIn = (
+    name: string,
+    personId: string | null,
+    headcount: number,
+    where: Workplace,
+    time: string,
+    method: ClockInMethod,
+  ): ClockInRecord => ({
+    id: `clk_${String(++clocked).padStart(3, "0")}`,
+    name,
+    personId,
+    headcount,
+    workplace: where,
+    at: at(0, time),
+    method,
+  });
+  const one = (who: PersonRecord, time: string, method: ClockInMethod = "app") =>
+    clockIn(who.name, who.id, 1, who.workplace, time, method);
+  const crew = (name: string, headcount: number, where: Workplace, time: string) =>
+    clockIn(name, null, headcount, where, time, "gate_qr");
+  const clockIns: ClockInRecord[] = [
+    one(person.musa, "06:41"),
+    one(person.samuel, "06:50"),
+    clockIn("Sunday Okon + 21 crew", person.sunday.id, 22, workplace.lekki, "06:55", "gate_qr"),
+    one(person.chinedu, "07:02"),
+    one(person.tolu, "07:05"),
+    crew("Steel fixers B (12)", 12, workplace.lekki, "07:10"),
+    crew("Brightwire electrical crew (10)", 10, workplace.lekki, "07:20"),
+    one(person.emeka, "06:58"),
+    one(person.folake, "07:00"),
+    crew("Carpenters & formwork (11)", 11, workplace.ikoyi, "07:05"),
+    crew("Steel fixers (14)", 14, workplace.ikoyi, "07:12"),
+    crew("Concrete gang (24)", 24, workplace.ikoyi, "07:15"),
+    crew("Labourers (20)", 20, workplace.ikoyi, "07:22"),
+    one(person.ibrahim, "07:00"),
+    crew("Finishing crew (12)", 12, workplace.maitama, "07:10"),
+    crew("Tiling crew (13)", 13, workplace.maitama, "07:25"),
+    one(person.kunle, "07:05"),
+    crew("Groundworks crew (9)", 9, workplace.ibadan, "07:20"),
+    crew("Drainage crew (12)", 12, workplace.ibadan, "07:30"),
+    one(person.yakubu, "07:46", "supervisor"),
+    one(person.ifeanyi, "07:15"),
+    crew("Fit-out crew (16)", 16, workplace.yaba, "07:25"),
+    one(person.zainab, "07:28"),
+    one(person.yusuf, "07:10"),
+    one(person.blessing, "08:00"),
+    one(person.adaeze, "08:05"),
+    one(person.ngozi, "08:10"),
+    one(person.bisi, "08:20"),
+    one(person.rukayat, "08:25"),
+  ];
+  const leave: LeaveRecord[] = [
+    { id: "lv_1", personId: person.hauwa.id, kind: "annual", from: day(-3), to: day(3) },
+  ];
+
+  /*
+   * The Properties board: four developments and their 108 units, laid out as
+   * its stacking plans are (top floor first). Statuses are the board's, one
+   * letter a unit: Sold, Reserved, Leased, Available. Buyers are clients.
+   */
   const developments: DevelopmentRecord[] = [
     {
-      id: "dev_lekki",
+      id: "dev_lpr",
+      code: "LPR",
       name: "Lekki Palms Residences",
-      units: { sold: 22, reserved: 6, leased: 0, available: 20 },
+      description: "Lekki Phase 1 · 2 blocks, 6 floors · completion Jun 2027",
     },
     {
-      id: "dev_maitama",
+      id: "dev_ikc",
+      code: "IKC",
+      name: "Ikoyi Crest Towers",
+      description: "Ikoyi · residences on floors 5 to 13 · completion Mar 2028",
+    },
+    {
+      id: "dev_mtc",
+      code: "MTC",
       name: "Maitama Court",
-      units: { sold: 9, reserved: 2, leased: 0, available: 1 },
+      description: "Maitama, Abuja · 8 terraces · T1 to T4 handed over",
     },
     {
-      id: "dev_ajah",
+      id: "dev_ajg",
+      code: "AJG",
       name: "Ajah Gardens Phase II",
-      units: { sold: 6, reserved: 4, leased: 0, available: 26 },
+      description: "Ajah · 40 bungalows, selling off-plan",
+    },
+  ];
+
+  const buyerNames = [
+    "Tunde & Bisola Ojo",
+    "Chiamaka Obi",
+    "Dr. Femi Lawal",
+    "Aisha Mohammed",
+    "Kelechi Amadi",
+    "Funmi Adeyemi",
+    "Segun Bakare",
+    "Halima Yusuf",
+    "Uche Nnamdi",
+    "Olumide Sanni",
+    "Zara Ibrahim",
+    "Ebuka Okeke",
+  ];
+  const slug = (name: string) =>
+    name
+      .toLowerCase()
+      .replace(/^dr\.\s*/, "")
+      .replace(/[^a-z]+/g, "");
+  const buyers: Client[] = buyerNames.map((name, index) => ({
+    id: `cli_${slug(name)}`,
+    name,
+    kind: "buyer",
+    contact: null,
+    email: `${slug(name)}@mail.example`,
+    phone: `080${3 + (index % 6)} ${String(410 + index * 37).padStart(3, "0")} ${String(2200 + index * 413).slice(-4)}`,
+  }));
+  const tenant: Client = {
+    id: "cli_kestrel",
+    name: "Kestrel Corporate Housing Ltd",
+    kind: "buyer",
+    contact: "Adebola Martins, Leasing manager",
+    email: "leasing@kestrelhousing.example",
+    phone: "0809 214 7730",
+  };
+  const buyer = (name: string) => ref(buyers.find((entry) => entry.name === name)!);
+
+  type Spec = {
+    code: string;
+    type: string;
+    size: string;
+    location: string;
+    level: string;
+    price: Naira;
+  };
+  const pad = (n: number) => String(n).padStart(2, "0");
+  // Each development's units in plan order, and the board's status letters in its own order.
+  const plans: { id: string; statuses: string; specs: Spec[]; planOrder: number[] }[] = [
+    {
+      id: "dev_lpr",
+      statuses: "SSSSRSSASRAS" + "SSASSRSSARAS",
+      specs: Array.from({ length: 24 }, (_, i) => {
+        const block = i < 12 ? "A" : "B";
+        const n = (i % 12) + 1;
+        const floor = Math.ceil(n / 2);
+        const penthouse = floor === 6;
+        return {
+          code: `${block}-${pad(n)}`,
+          type: penthouse ? "4-bed penthouse" : "3-bed apartment",
+          size: penthouse ? "240 m²" : "165 m²",
+          location: `Block ${block}, floor ${floor}`,
+          level: penthouse ? "Floor 6 · penthouses" : `Floor ${floor}`,
+          price: penthouse ? 290_000_000 : 185_000_000,
+        };
+      }),
+      // Top floor first; on each floor, block A's two then block B's.
+      planOrder: [6, 5, 4, 3, 2, 1].flatMap((f) => [
+        2 * f - 2,
+        2 * f - 1,
+        12 + 2 * f - 2,
+        12 + 2 * f - 1,
+      ]),
     },
     {
-      id: "dev_gbagada",
-      name: "Gbagada Mews",
-      units: { sold: 4, reserved: 1, leased: 2, available: 5 },
+      id: "dev_ikc",
+      statuses: "SSSSSRAASAAAAARAAASAAAAAAASAAAAAAAAR",
+      specs: Array.from({ length: 36 }, (_, i) => {
+        const floor = 5 + Math.floor(i / 4);
+        const large = floor >= 10;
+        return {
+          code: `${floor}${pad((i % 4) + 1)}`,
+          type: large ? "3-bed residence" : "2-bed residence",
+          size: large ? "175 m²" : "120 m²",
+          location: `Tower, floor ${floor}`,
+          level: `Floor ${floor}`,
+          price: large ? 320_000_000 : 210_000_000,
+        };
+      }),
+      planOrder: [13, 12, 11, 10, 9, 8, 7, 6, 5].flatMap((f) =>
+        [0, 1, 2, 3].map((j) => (f - 5) * 4 + j),
+      ),
     },
+    {
+      id: "dev_mtc",
+      statuses: "SSSLLSSS",
+      specs: Array.from({ length: 8 }, (_, i) => ({
+        code: `T${i + 1}`,
+        type: "4-bed terrace",
+        size: "280 m²",
+        location: `Terrace ${i + 1}`,
+        level: "Terraces",
+        price: 240_000_000,
+      })),
+      planOrder: [0, 1, 2, 3, 4, 5, 6, 7],
+    },
+    {
+      id: "dev_ajg",
+      statuses: "SSRSSAASRAAASARAASAARSASAAASARAAASAASRAA",
+      specs: Array.from({ length: 40 }, (_, i) => {
+        const row = String.fromCharCode(65 + Math.floor(i / 8));
+        return {
+          code: `P${pad(i + 1)}`,
+          type: "3-bed bungalow (off-plan)",
+          size: "140 m² on a 450 m² plot",
+          location: `Row ${row}, plot ${i + 1}`,
+          level: `Row ${row}`,
+          price: 78_000_000,
+        };
+      }),
+      planOrder: Array.from({ length: 40 }, (_, i) => i),
+    },
+  ];
+
+  // Who bought or holds the units the boards name; the rest go round the buyers.
+  const named: Record<
+    string,
+    { client: Ref; paid?: number; soldDaysAgo?: number; reservedFor?: number }
+  > = {
+    "dev_lpr:B-07": { client: ref(client.ngoziOkonkwo), paid: 0.5, soldDaysAgo: 290 },
+    "dev_lpr:A-03": { client: ref(client.ifeoma), paid: 0.5, soldDaysAgo: 250 },
+    "dev_lpr:A-05": { client: buyer("Funmi Adeyemi"), reservedFor: 2 },
+    "dev_lpr:B-06": { client: buyer("Segun Bakare"), reservedFor: 8 },
+    "dev_ajg:P03": { client: buyer("Halima Yusuf"), reservedFor: 10 },
+    "dev_mtc:T6": {
+      client: ref(client.emekaNwosu),
+      paid: 227_500_000 / 240_000_000,
+      soldDaysAgo: 420,
+    },
+    "dev_mtc:T7": { client: ref(client.arewa), paid: 220_550_000 / 240_000_000, soldDaysAgo: 380 },
+    "dev_mtc:T8": { client: ref(client.arewa), paid: 220_550_000 / 240_000_000, soldDaysAgo: 380 },
+  };
+  const PAID = [0.25, 0.5, 0.75, 0.5, 0.25];
+  const agent = ref(person.rukayat);
+  const kobo = (amount: number) => Math.round(amount * 100) / 100;
+
+  const units: UnitRecord[] = plans.flatMap((plan) =>
+    plan.planOrder.map((i) => {
+      const spec = plan.specs[i]!;
+      const letter = plan.statuses[i];
+      const key = `${plan.id}:${spec.code}`;
+      const holder = named[key];
+      const generic = ref(buyers[(i * 5 + spec.code.length) % buyers.length]!);
+      const base = {
+        id: `unt_${plan.id.slice(4)}_${spec.code.toLowerCase().replace("-", "")}`,
+        developmentId: plan.id,
+        code: spec.code,
+        type: spec.type,
+        size: spec.size,
+        location: spec.location,
+        level: spec.level,
+        listPrice: spec.price,
+        agent: null,
+        client: null,
+        sale: null,
+        reservation: null,
+        lease: null,
+      };
+      switch (letter) {
+        case "S":
+          return {
+            ...base,
+            status: "sold" as const,
+            client: holder?.client ?? generic,
+            agent,
+            sale: {
+              price: spec.price,
+              instalments: 4,
+              paid: kobo(spec.price * (holder?.paid ?? PAID[i % PAID.length]!)),
+              soldOn: day(-(holder?.soldDaysAgo ?? 60 + ((i * 23) % 300))),
+            },
+          };
+        case "R":
+          return {
+            ...base,
+            status: "reserved" as const,
+            client: holder?.client ?? generic,
+            agent,
+            reservation: {
+              until: day(holder?.reservedFor ?? 3 + (i % 11)),
+              fee: kobo(spec.price * 0.05),
+            },
+          };
+        case "L":
+          return {
+            ...base,
+            status: "leased" as const,
+            client: ref(tenant),
+            agent,
+            lease: { rent: 18_000_000, paidTo: day(320), renewsOn: day(321) },
+          };
+        default:
+          return { ...base, status: "available" as const };
+      }
+    }),
+  );
+
+  // What the Clients board shows logged against each client. Invoices and payments come from Invoices.
+  let activities = 0;
+  const activity = (
+    who: Client,
+    kind: ClientActivityRecord["kind"],
+    offset: number,
+    time: string,
+    summary: string,
+    by: Ref | null,
+  ): ClientActivityRecord => ({
+    id: `act_${String(++activities).padStart(3, "0")}`,
+    clientId: who.id,
+    kind,
+    at: at(offset, time),
+    summary,
+    by: by && ref(by),
+  });
+  const clientActivity: ClientActivityRecord[] = [
+    activity(
+      client.crestview,
+      "email",
+      -5,
+      "10:12",
+      "Second reminder for INV-2026-0131",
+      person.ngozi,
+    ),
+    activity(
+      client.crestview,
+      "call",
+      -10,
+      "15:40",
+      "Disputes VO-010 quantities; site measure agreed",
+      person.folake,
+    ),
+    activity(
+      client.crestview,
+      "meeting",
+      -17,
+      "11:00",
+      "Monthly progress walk with the client's QS",
+      person.folake,
+    ),
+    activity(
+      client.oyo,
+      "note",
+      -1,
+      "16:20",
+      "Valuation 3 certified; INV-2026-0149 in draft",
+      person.ngozi,
+    ),
+    activity(
+      client.oyo,
+      "meeting",
+      -24,
+      "10:00",
+      "Programme review: substructure 6 weeks behind",
+      person.kunle,
+    ),
+    activity(
+      client.arewa,
+      "meeting",
+      -14,
+      "14:30",
+      "Pre-handover inspection booked for the terraces",
+      person.rukayat,
+    ),
+    activity(
+      client.ngoziOkonkwo,
+      "meeting",
+      -23,
+      "12:00",
+      "Site visit to level 4 with the buyer",
+      person.rukayat,
+    ),
+    activity(
+      client.emekaNwosu,
+      "call",
+      -6,
+      "09:45",
+      "Promised the final transfer by the end of the month",
+      person.rukayat,
+    ),
+  ];
+
+  /*
+   * The sales pipeline: enquiries to reservations. The three reserved are the
+   * units held on the stacking plan for these buyers (A-05, B-06, P03).
+   */
+  const developmentRef = (id: string) => ref(developments.find((entry) => entry.id === id)!);
+  const unitRef = (id: string): Ref => {
+    const unit = units.find((entry) => entry.id === id)!;
+    return { id: unit.id, name: unit.code };
+  };
+  const lead = (
+    id: string,
+    name: string,
+    developmentId: string,
+    interest: string,
+    budget: Naira,
+    source: Lead["source"],
+    stage: Lead["stage"],
+    updatedAt: ISODateTime,
+    extra: Partial<Lead> = {},
+  ): LeadRecord => ({
+    id,
+    name,
+    phone: null,
+    email: null,
+    development: developmentRef(developmentId),
+    interest,
+    budget,
+    source,
+    stage,
+    viewingAt: null,
+    offerSentOn: null,
+    unit: null,
+    client: null,
+    updatedAt,
+    ...extra,
+  });
+  const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
+  const leads: LeadRecord[] = [
+    lead(
+      "led_01",
+      "Tobi Ajayi",
+      "dev_lpr",
+      "3-bed apartment",
+      185_000_000,
+      "website",
+      "enquiry",
+      hoursAgo(2),
+      { phone: "0803 771 2045", email: "tobi.ajayi@mail.example" },
+    ),
+    lead(
+      "led_02",
+      "Dr. Amina Bello",
+      "dev_ikc",
+      "3-bed residence",
+      320_000_000,
+      "referral",
+      "enquiry",
+      at(-1, "17:10"),
+      { phone: "0805 118 6630" },
+    ),
+    lead(
+      "led_03",
+      "Kunle & Bimpe Ade",
+      "dev_ajg",
+      "3-bed bungalow",
+      78_000_000,
+      "social",
+      "enquiry",
+      at(-3, "12:30"),
+      { email: "ade.family@mail.example" },
+    ),
+    lead(
+      "led_04",
+      "Chika Eze",
+      "dev_lpr",
+      "4-bed penthouse",
+      290_000_000,
+      "walk_in",
+      "viewing",
+      at(-2, "15:00"),
+      { phone: "0809 330 4412", viewingAt: at(3, "11:00") },
+    ),
+    lead(
+      "led_05",
+      "Okon Family Trust",
+      "dev_ajg",
+      "2 bungalows",
+      156_000_000,
+      "agent",
+      "viewing",
+      at(-4, "10:20"),
+      { email: "trustees@okonfamily.example", viewingAt: at(5, "10:00") },
+    ),
+    lead(
+      "led_06",
+      "Mr. & Mrs. Danjuma",
+      "dev_ikc",
+      "2-bed residence",
+      210_000_000,
+      "website",
+      "offer",
+      at(-4, "16:45"),
+      { phone: "0803 994 2271", offerSentOn: day(-4) },
+    ),
+    lead(
+      "led_07",
+      "Lola Martins",
+      "dev_ajg",
+      "3-bed bungalow, plot P19",
+      78_000_000,
+      "exhibition",
+      "offer",
+      at(-7, "11:30"),
+      { email: "lola.martins@mail.example", offerSentOn: day(-7) },
+    ),
+    lead(
+      "led_08",
+      "Funmi Adeyemi",
+      "dev_lpr",
+      "3-bed apartment",
+      185_000_000,
+      "referral",
+      "reserved",
+      at(-12, "14:00"),
+      { client: buyer("Funmi Adeyemi"), unit: unitRef("unt_lpr_a05"), offerSentOn: day(-16) },
+    ),
+    lead(
+      "led_09",
+      "Segun Bakare",
+      "dev_lpr",
+      "3-bed apartment",
+      185_000_000,
+      "website",
+      "reserved",
+      at(-6, "13:15"),
+      { client: buyer("Segun Bakare"), unit: unitRef("unt_lpr_b06"), offerSentOn: day(-9) },
+    ),
+    lead(
+      "led_10",
+      "Halima Yusuf",
+      "dev_ajg",
+      "3-bed bungalow",
+      78_000_000,
+      "agent",
+      "reserved",
+      at(-4, "09:30"),
+      { client: buyer("Halima Yusuf"), unit: unitRef("unt_ajg_p03"), offerSentOn: day(-8) },
+    ),
+  ];
+
+  /*
+   * The Documents board's folders and files. Each project has a folder; Lekki
+   * Palms has subfolders. The files have no content: a download gets a
+   * stand-in. Sizes are the board's, in bytes.
+   */
+  const folder = (
+    id: string,
+    name: string,
+    parentId: string | null,
+    projectId: string | null,
+  ): FolderRecord => ({ id, name, parentId, scope: projectId ? "project" : "company", projectId });
+  const folders: FolderRecord[] = [
+    folder("fld_lpr", "Lekki Palms Residences", null, "prj_lekki"),
+    folder("fld_lpr_drw", "Drawings", "fld_lpr", "prj_lekki"),
+    folder("fld_lpr_con", "Contracts", "fld_lpr", "prj_lekki"),
+    folder("fld_lpr_per", "Permits & approvals", "fld_lpr", "prj_lekki"),
+    folder("fld_lpr_rep", "Site reports", "fld_lpr", "prj_lekki"),
+    folder("fld_ikc", "Ikoyi Crest Towers", null, "prj_ikoyi"),
+    folder("fld_mtc", "Maitama Court", null, "prj_maitama"),
+    folder("fld_irp", "Ibadan Ring Road Plaza", null, "prj_ibadan"),
+    folder("fld_yth", "Yaba Tech Hub fit-out", null, "prj_yaba"),
+    folder("fld_ajg", "Ajah Gardens Phase II", null, "prj_ajah"),
+    folder("fld_pol", "Policies & HSE", null, null),
+    folder("fld_hr", "HR", null, null),
+    folder("fld_tpl", "Templates", null, null),
+  ];
+
+  const MB = 1_000_000;
+  // Earlier revisions, for a drawing on "Rev X": one every few weeks before it.
+  const EARLIER = [-42, -66, -88];
+  const file = (
+    folderId: string,
+    code: string,
+    name: string,
+    type: string,
+    revision: string | null,
+    status: DocumentStatus,
+    offset: number,
+    uploadedBy: string,
+    size: number,
+    reviewer: Ref | null = null,
+  ): DocumentRecord => {
+    const letter = revision?.match(/^Rev ([A-Z])$/)?.[1];
+    const earlier = letter
+      ? Array.from({ length: letter.charCodeAt(0) - 65 }, (_, index) => ({
+          revision: `Rev ${String.fromCharCode(letter.charCodeAt(0) - index - 1)}`,
+          uploadedAt: at(EARLIER[index] ?? -100 - index * 20, "10:00"),
+          uploadedBy,
+          size: Math.round(size * (0.9 - index * 0.05)),
+          content: null,
+        }))
+      : [];
+    return {
+      id: `doc_${code.toLowerCase().replace(/[^a-z0-9]+/g, "")}`,
+      folderId,
+      code,
+      name,
+      type,
+      status,
+      review: reviewer && {
+        reviewer: ref(reviewer),
+        decidedAt: status === "in_review" ? null : at(offset + 1, "15:00"),
+        note: null,
+      },
+      versions: [
+        { revision, uploadedAt: at(offset, "11:30"), uploadedBy, size, content: null },
+        ...earlier,
+      ],
+    };
+  };
+  const documents: DocumentRecord[] = [
+    file(
+      "fld_lpr_drw",
+      "LPR-ARC-101",
+      "Ground floor plan",
+      "PDF",
+      "Rev D",
+      "approved",
+      -8,
+      "Tolu Adebayo",
+      4.2 * MB,
+      person.chinedu,
+    ),
+    file(
+      "fld_lpr_drw",
+      "LPR-ARC-102",
+      "Typical floor plan, levels 1 to 5",
+      "PDF",
+      "Rev C",
+      "approved",
+      -24,
+      "Tolu Adebayo",
+      3.8 * MB,
+      person.chinedu,
+    ),
+    file(
+      "fld_lpr_drw",
+      "LPR-STR-201",
+      "Level 6 slab reinforcement",
+      "PDF",
+      "Rev C",
+      "in_review",
+      -2,
+      "Structural consultant",
+      6.1 * MB,
+      person.chinedu,
+    ),
+    file(
+      "fld_lpr_drw",
+      "LPR-STR-202",
+      "Roof structure details",
+      "PDF",
+      "Rev B",
+      "approved",
+      -17,
+      "Structural consultant",
+      2.9 * MB,
+      person.chinedu,
+    ),
+    file(
+      "fld_lpr_drw",
+      "LPR-MEP-301",
+      "Plumbing risers and stacks",
+      "DWG",
+      "Rev A",
+      "in_review",
+      -4,
+      "Aqua MEP Services",
+      11.4 * MB,
+      person.chinedu,
+    ),
+    file(
+      "fld_lpr_drw",
+      "LPR-ARC-110",
+      "Penthouse elevations",
+      "PDF",
+      "Rev B",
+      "superseded",
+      -57,
+      "Tolu Adebayo",
+      2.2 * MB,
+      person.chinedu,
+    ),
+    file(
+      "fld_lpr_con",
+      "LPR-CON-001",
+      "Main contract, design and build (signed)",
+      "PDF",
+      "Final",
+      "approved",
+      -291,
+      "Adaeze Okafor",
+      1.6 * MB,
+    ),
+    file(
+      "fld_lpr_con",
+      "LPR-SUB-004",
+      "Subcontract, Aqua MEP Services Ltd",
+      "PDF",
+      "Final",
+      "approved",
+      -115,
+      "Ngozi Ume",
+      980_000,
+    ),
+    file(
+      "fld_lpr_con",
+      "LPR-SUB-006",
+      "Subcontract, Prime Roofing Co.",
+      "DOCX",
+      "Draft 2",
+      "in_review",
+      -6,
+      "Ngozi Ume",
+      420_000,
+      person.chinedu,
+    ),
+    file(
+      "fld_lpr_per",
+      "LPR-PRM-001",
+      "Building permit approval",
+      "PDF",
+      null,
+      "reference",
+      -308,
+      "Adaeze Okafor",
+      2.4 * MB,
+    ),
+    file(
+      "fld_lpr_per",
+      "LPR-PRM-002",
+      "Environmental impact assessment approval",
+      "PDF",
+      null,
+      "reference",
+      -320,
+      "Adaeze Okafor",
+      3.1 * MB,
+    ),
+    file(
+      "fld_lpr_per",
+      "LPR-PRM-003",
+      "Fire service no-objection letter",
+      "PDF",
+      null,
+      "reference",
+      -315,
+      "Adaeze Okafor",
+      640_000,
+    ),
+    file(
+      "fld_lpr_rep",
+      "LPR-DSR-0287",
+      `Daily site report, ${formatDate(day(-1))}`,
+      "PDF",
+      null,
+      "approved",
+      -1,
+      "Chinedu Eze",
+      3.3 * MB,
+    ),
+    file(
+      "fld_lpr_rep",
+      "LPR-DSR-0286",
+      `Daily site report, ${formatDate(day(-2))}`,
+      "PDF",
+      null,
+      "approved",
+      -2,
+      "Tolu Adebayo",
+      4.0 * MB,
+    ),
+    file(
+      "fld_lpr_rep",
+      "LPR-HSE-043",
+      "Weekly HSE inspection",
+      "XLSX",
+      null,
+      "approved",
+      -2,
+      "Musa Danladi",
+      210_000,
+    ),
+    file(
+      "fld_ikc",
+      "IKC-STR-410",
+      "Level 10 slab, pour sequence",
+      "PDF",
+      "Rev A",
+      "in_review",
+      -1,
+      "Folake Adeyemi",
+      1.9 * MB,
+      person.folake,
+    ),
+    file(
+      "fld_ikc",
+      "IKC-VO-010",
+      "Variations VO-009 and VO-010, valuation backup",
+      "XLSX",
+      null,
+      "reference",
+      -42,
+      "Ngozi Ume",
+      340_000,
+    ),
+    file(
+      "fld_ikc",
+      "IKC-CON-001",
+      "Main contract, Crestview Holdings (signed)",
+      "PDF",
+      "Final",
+      "approved",
+      -349,
+      "Adaeze Okafor",
+      2.3 * MB,
+    ),
+    file(
+      "fld_mtc",
+      "MTC-HND-001",
+      "Handover pack, terraces 1 to 4",
+      "ZIP",
+      "Draft 1",
+      "in_review",
+      -3,
+      "Ibrahim Musa",
+      48 * MB,
+      person.ibrahim,
+    ),
+    file(
+      "fld_mtc",
+      "MTC-ARC-AB1",
+      "As-built drawings, terraces 1 to 4",
+      "PDF",
+      "Rev A",
+      "approved",
+      -6,
+      "Ibrahim Musa",
+      9.7 * MB,
+      person.ibrahim,
+    ),
+    file(
+      "fld_pol",
+      "BBB-POL-001",
+      "Health, safety and environment policy",
+      "PDF",
+      "v4",
+      "approved",
+      -293,
+      "Adaeze Okafor",
+      880_000,
+    ),
+    file(
+      "fld_pol",
+      "BBB-HSE-012",
+      "Working at height procedure",
+      "PDF",
+      "v2",
+      "approved",
+      -226,
+      "Musa Danladi",
+      540_000,
+    ),
+    file(
+      "fld_tpl",
+      "BBB-TPL-003",
+      "Interim valuation template",
+      "XLSX",
+      "v6",
+      "approved",
+      -266,
+      "Ngozi Ume",
+      96_000,
+    ),
+    file(
+      "fld_tpl",
+      "BBB-TPL-011",
+      "Offer letter, property sale",
+      "DOCX",
+      "v3",
+      "approved",
+      -160,
+      "Legal",
+      58_000,
+    ),
+  ];
+
+  /*
+   * The Users & roles board: nine roles, each a grid of actions by module
+   * (one letter an action: view, create, edit, approve, delete, export), the
+   * company's accounts and two of a client's, and the audit log.
+   */
+  const MODULE_KEYS = [
+    "dashboard",
+    "projects",
+    "site_reports",
+    "inventory",
+    "purchase_orders",
+    "equipment",
+    "staff",
+    "timesheets",
+    "invoices",
+    "budgets",
+    "properties",
+    "documents",
+    "users",
+  ];
+  const LETTERS: Record<string, PermissionAction> = {
+    v: "view",
+    c: "create",
+    e: "edit",
+    a: "approve",
+    d: "delete",
+    x: "export",
+  };
+  const grid = (rows: string[]) =>
+    Object.fromEntries(
+      MODULE_KEYS.map((key, index) => [
+        key,
+        [...(rows[index] ?? "")].flatMap((letter) => (LETTERS[letter] ? [LETTERS[letter]!] : [])),
+      ]),
+    );
+  const role = (
+    id: string,
+    name: string,
+    description: string,
+    scope: Role["scope"],
+    rows: string[],
+    extra: Partial<RoleRecord> = {},
+  ): RoleRecord => ({
+    id,
+    name,
+    description,
+    system: false,
+    scope,
+    approvalLimit: null,
+    permissions: grid(rows),
+    ...extra,
+  });
+  const ALL = [
+    "v----x",
+    "vceadx",
+    "vceadx",
+    "vceadx",
+    "vceadx",
+    "vceadx",
+    "vceadx",
+    "vceadx",
+    "vceadx",
+    "vceadx",
+    "vceadx",
+    "vceadx",
+    "vce-dx",
+  ];
+  const roles: RoleRecord[] = [
+    role("rol_admin", "Super admin", "Everything, including billing and roles", "all", ALL, {
+      system: true,
+    }),
+    role("rol_director", "Director", "All modules; approves above every limit", "all", [
+      "v----x",
+      "vcea-x",
+      "vcea-x",
+      "vcea-x",
+      "vcea-x",
+      "vcea-x",
+      "vcea-x",
+      "vcea-x",
+      "vcea-x",
+      "vcea-x",
+      "vcea-x",
+      "vcea-x",
+      "v-----",
+    ]),
+    role(
+      "rol_pm",
+      "Project manager",
+      "Runs assigned projects; approves within a limit",
+      "assigned",
+      [
+        "v----x",
+        "vce--x",
+        "vcea-x",
+        "vc---x",
+        "vc-a-x",
+        "vce--x",
+        "v-----",
+        "v--a-x",
+        "v-----",
+        "v-e--x",
+        "------",
+        "vcea-x",
+        "------",
+      ],
+      { approvalLimit: 5_000_000 },
+    ),
+    role(
+      "rol_supervisor",
+      "Site supervisor",
+      "Daily reports, attendance and material requests",
+      "assigned",
+      [
+        "v-----",
+        "v-----",
+        "vce---",
+        "vc----",
+        "------",
+        "v-e---",
+        "v-----",
+        "vce---",
+        "------",
+        "------",
+        "------",
+        "vc----",
+        "------",
+      ],
+    ),
+    role("rol_store", "Storekeeper", "Stock, receipts, issues and transfers", "assigned", [
+      "v-----",
+      "v-----",
+      "v-----",
+      "vce--x",
+      "vce--x",
+      "vce---",
+      "------",
+      "------",
+      "------",
+      "------",
+      "------",
+      "vc----",
+      "------",
+    ]),
+    role(
+      "rol_accounts",
+      "Accountant",
+      "Invoices, payments and budgets",
+      "all",
+      [
+        "v----x",
+        "v----x",
+        "------",
+        "v----x",
+        "v--a-x",
+        "v-----",
+        "v-----",
+        "v----x",
+        "vcea-x",
+        "vce--x",
+        "v----x",
+        "vc---x",
+        "------",
+      ],
+      { approvalLimit: 25_000_000 },
+    ),
+    role("rol_hr", "HR officer", "Staff records, timesheets and certificates", "all", [
+      "v-----",
+      "v-----",
+      "------",
+      "------",
+      "------",
+      "------",
+      "vce-dx",
+      "vcea-x",
+      "------",
+      "------",
+      "------",
+      "vc----",
+      "v-----",
+    ]),
+    role("rol_sales", "Sales & leasing", "Units, buyers, reservations and payment plans", "all", [
+      "v-----",
+      "v-----",
+      "------",
+      "------",
+      "------",
+      "------",
+      "------",
+      "------",
+      "vc----",
+      "------",
+      "vce--x",
+      "vc----",
+      "------",
+    ]),
+    role("rol_client", "Client (external)", "Read-only view of their own project", "own", [
+      "------",
+      "v-----",
+      "v-----",
+      "------",
+      "------",
+      "------",
+      "------",
+      "------",
+      "v----x",
+      "------",
+      "------",
+      "v----x",
+      "------",
+    ]),
+  ];
+
+  const minutesAgo = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
+  const account = (
+    who: PersonRecord,
+    roleId: string,
+    twoStep: boolean,
+    lastActiveAt: ISODateTime | null,
+  ): UserRecord => ({
+    id: `usr_${who.id.replace(/^[a-z]+_/, "")}`,
+    name: who.name,
+    email: `${who.name.toLowerCase().replace(/[^a-z]+/g, ".")}@brickbybrick.example`,
+    roleId,
+    personId: who.id,
+    clientId: null,
+    twoStep,
+    status: "active",
+    lastActiveAt,
+  });
+  const users: UserRecord[] = [
+    account(person.adaeze, "rol_director", true, minutesAgo(1)),
+    {
+      id: "usr_femi",
+      name: "Femi Adebanjo",
+      email: "femi.adebanjo@brickbybrick.example",
+      roleId: "rol_admin",
+      personId: null,
+      clientId: null,
+      twoStep: true,
+      status: "active",
+      lastActiveAt: minutesAgo(120),
+    },
+    account(person.chinedu, "rol_pm", true, minutesAgo(12)),
+    account(person.folake, "rol_pm", true, minutesAgo(60)),
+    account(person.kunle, "rol_pm", true, minutesAgo(190)),
+    account(person.zainab, "rol_pm", true, at(-1, "17:20")),
+    account(person.ibrahim, "rol_supervisor", false, at(-1, "16:05")),
+    account(person.tolu, "rol_supervisor", true, minutesAgo(40)),
+    account(person.ifeanyi, "rol_supervisor", true, minutesAgo(135)),
+    account(person.hauwa, "rol_supervisor", true, at(-4, "15:40")),
+    account(person.musa, "rol_supervisor", true, minutesAgo(70)),
+    account(person.sunday, "rol_supervisor", false, minutesAgo(200)),
+    account(person.bisi, "rol_store", true, minutesAgo(35)),
+    account(person.yusuf, "rol_store", true, minutesAgo(80)),
+    account(person.ngozi, "rol_accounts", true, minutesAgo(20)),
+    account(person.blessing, "rol_hr", true, minutesAgo(180)),
+    account(person.rukayat, "rol_sales", false, at(-1, "18:10")),
+    {
+      id: "usr_bakande",
+      name: "Bayo Akande",
+      email: "b.akande@crestview.example",
+      roleId: "rol_client",
+      personId: null,
+      clientId: client.crestview.id,
+      twoStep: true,
+      status: "active",
+      lastActiveAt: at(-5, "10:30"),
+    },
+    {
+      id: "usr_crestpay",
+      name: "Crestview payables",
+      email: "payables@crestview.example",
+      roleId: "rol_client",
+      personId: null,
+      clientId: client.crestview.id,
+      twoStep: true,
+      status: "active",
+      lastActiveAt: at(-12, "09:15"),
+    },
+  ];
+
+  let audited = 0;
+  const auditEntry = (
+    offset: number,
+    time: string,
+    actor: string,
+    action: string,
+    detail: string | null,
+    kind: AuditEntry["kind"],
+  ): AuditRecord => ({
+    id: `aud_${String(++audited).padStart(4, "0")}`,
+    at: at(offset, time),
+    actor,
+    action,
+    detail,
+    kind,
+  });
+  const audit: AuditRecord[] = [
+    auditEntry(
+      0,
+      "08:12",
+      "Adaeze Okafor",
+      "signed in from a new device",
+      "Edge on Windows · Ikeja, Lagos · 2-step verified",
+      "sign_in",
+    ),
+    auditEntry(
+      -1,
+      "17:40",
+      "Femi Adebanjo",
+      "gave Storekeeper Create on Purchase orders",
+      "Previously view only · requested by Bisi Alade",
+      "role_change",
+    ),
+    auditEntry(
+      -2,
+      "11:05",
+      "Blessing Effiong",
+      "moved Tolu Adebayo from Gbagada Mews to Lekki Palms Residences",
+      "Site access updated automatically",
+      "assignment",
+    ),
+    auditEntry(
+      -4,
+      "08:31",
+      "System",
+      "locked the account of a former contractor after 5 failed sign-ins",
+      "Unlocking needs a Super admin",
+      "security",
+    ),
+    auditEntry(
+      -14,
+      "15:20",
+      "Adaeze Okafor",
+      "set Project manager approval limit to ₦5,000,000",
+      "Previously ₦2,500,000",
+      "role_change",
+    ),
+    auditEntry(
+      -24,
+      "10:02",
+      "Blessing Effiong",
+      "invited Zainab Bello as Project manager",
+      "Yaba Tech Hub fit-out · invitation accepted the next day",
+      "invite",
+    ),
   ];
 
   // ₦ millions, oldest first, ending with the current month (to date).
@@ -1965,9 +4322,12 @@ export function createSeed(now: Date): Db {
     milestones,
     siteReports,
     variationOrders,
-    clients: Object.values(client),
+    clients: [...Object.values(client), ...buyers, tenant],
     invoices,
     invoicing,
+    settings,
+    sessions,
+    fieldPlans,
     stockItems,
     locations,
     stock,
@@ -1976,11 +4336,40 @@ export function createSeed(now: Date): Db {
     purchasing,
     materialRequests,
     purchaseOrders,
-    sequences: { purchaseOrder: 233, invoice: 149 },
+    quoteRequests,
+    supplierBills,
+    sequences: {
+      purchaseOrder: 233,
+      invoice: 149,
+      transfer: 341,
+      receipt: 907,
+      quoteRequest: 93,
+      equipment: 14,
+      maintenance: equipment.reduce((count, item) => count + item.maintenance.length, 0),
+      certification: certifications.length,
+      activity: clientActivity.length,
+      lead: leads.length,
+      folder: folders.length,
+      document: documents.length,
+      role: roles.length,
+      user: users.length,
+      audit: audit.length,
+    },
     equipment,
     timesheets,
     certifications,
+    clockIns,
+    leave,
     developments,
+    units,
+    clientActivity,
+    leads,
+    reportSchedules: ["receivables-aging"],
+    folders,
+    documents,
+    roles,
+    users,
+    audit,
     cashFlow,
     notifications,
   };

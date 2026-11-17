@@ -25,6 +25,7 @@ module's endpoints exist, its screens run on mock data shaped like the future AP
 app/                    routes and layouts; globals.css holds the design tokens
 app/(app)/              everything inside the app shell (route group: adds nothing to URLs)
 app/(print)/            pages with no shell: an invoice to print or save as a PDF
+app/(field)/            the field app (/field): phone-width, a tab bar instead of the sidebar
 app/api/[...path]/      the mock backend's entry point (becomes a proxy to Express later)
 app/kitchen-sink/       every token and primitive in both themes: check design-system changes here
 components/ui/          primitives, shadcn-style: one family per file, data-slot attrs, cn(), cva, Radix
@@ -33,7 +34,7 @@ components/data/        QueryBoundary
 components/layout/      app shell: sidebar nav, top bar, mobile nav, menus, command palette
 components/approvals/   approve / reject buttons and the confirm dialog, shared by every module
 components/<module>/    a module's screens and vocabulary (dashboard/, projects/, inventory/, …)
-hooks/                  client hooks (theme, media query, hotkey, debounce, isMac, stored state)
+hooks/                  client hooks (theme, media query, hotkey, debounce, isMac, stored state, URL param)
 lib/api/                the API contract (types.ts), the HTTP client, one file of calls per area
 lib/queries/            TanStack Query: query keys, options and hooks per area
 lib/                    cn.ts, csv.ts, format.ts, nav.ts, theme.ts, utils.ts
@@ -64,14 +65,18 @@ store/                  zustand, for UI state only (the command palette, the pur
   browser only holds the pages it has loaded.
 - A list's filter and an open record can live in the URL (`/invoices?status=overdue&invoice=…`),
   so they can be linked to. Change them with `window.history.replaceState`, which Next keeps
-  `useSearchParams` in step with, without a navigation. `useSearchParams` suspends during
-  prerender like `useParams`: call it inside a QueryBoundary or BrowserOnly.
+  `useSearchParams` in step with, without a navigation (`useUrlParam` does this for one value).
+  `useSearchParams` suspends during prerender like `useParams`: call it inside a QueryBoundary or
+  BrowserOnly.
 - Low-stakes writes are optimistic (notifications read). Decisions (approve / reject) wait for the
   server, with `components/approvals/decision.tsx`; ones that commit money confirm first.
   Anything that changes what's waiting for approval calls `refreshApprovalCounts`.
 - The server decides what a client could get wrong or fake: numbers (PO-2026-0234), totals,
   who did it, whether it needs approval. Creates answer `201` with a `Location` header.
 - `MOCK_LATENCY_MS` and `MOCK_FAILURE_RATE` (see `.env.example`) exercise loading and error states.
+- The mock data lives in memory: it rebuilds each Lagos day and whenever `mocks/seed.ts` changes,
+  and `POST /api/__mock/reset` puts it back to the seed (tests call it first). Writes made through
+  the API last until then.
 
 ## Forms
 
@@ -127,6 +132,10 @@ store/                  zustand, for UI state only (the command palette, the pur
   route's params and fetch `/api/projects/undefined` (then show "not found" when you go back).
 - Navigation keeps recent pages mounted (`<Activity>`), so state survives a round trip. Close
   transient UI (menus, popovers) when a page is hidden; see Next's "Preserving UI state" guide.
+- A write whose success removes the thing it was started from (awarding a quote takes it off the
+  "ready" list; a payment that clears a balance hides Record payment) belongs to a component that
+  stays mounted. TanStack Query drops the `mutate(…, { onSuccess })` callbacks of an unmounted
+  component, so the dialog never closes and the toast never shows. See `QuoteRequestList`.
 - Exact-pinned dependencies (`.npmrc` has `save-exact`), and no version published in the last
   two weeks.
 

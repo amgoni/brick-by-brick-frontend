@@ -4,6 +4,7 @@ import type {
   InvoicePayment,
   InvoiceStatus,
   InvoiceSummary,
+  InvoicingSettings,
   Page,
   PaymentMethod,
   Ref,
@@ -28,6 +29,7 @@ import {
   isAmount,
   isISODate,
   isRecord,
+  optionalText,
   type Router,
 } from "../router";
 import type { Db, InvoiceRecord } from "../seed";
@@ -59,14 +61,6 @@ function addEvent(
     at: now.toISOString(),
     ...event,
   });
-}
-
-/** Optional text: absent or blank is null; too long is a 400. */
-function optionalText(value: unknown, label: string, max: number): string | null {
-  if (value === undefined) return null;
-  if (typeof value !== "string") invalid(`${label} must be text.`);
-  if (value.trim().length > max) invalid(`Keep ${label.toLowerCase()} to ${max} characters.`);
-  return value.trim() || null;
 }
 
 /**
@@ -165,9 +159,15 @@ function requireOwed(invoice: InvoiceRecord, today: string) {
 }
 
 /** Invoices with a status, newest number first: the order every list and export uses. */
-function listed(db: Db, today: string, status: InvoiceStatus | undefined): InvoiceRecord[] {
+function listed(
+  db: Db,
+  today: string,
+  status: InvoiceStatus | undefined,
+  clientId: string | null = null,
+): InvoiceRecord[] {
   return db.invoices
     .filter((invoice) => !status || invoiceStatus(invoice, today) === status)
+    .filter((invoice) => !clientId || invoice.client.id === clientId)
     .sort((a, b) => b.number.localeCompare(a.number));
 }
 
@@ -194,7 +194,8 @@ export function registerInvoiceRoutes(router: Router) {
       invalid("That cursor isn't one this server gave out. Start again without it.");
     }
 
-    const all = listed(db, today, status);
+    // With a clientId, only that client's: their statement.
+    const all = listed(db, today, status, query.get("clientId"));
     // The cursor is the number of the last invoice sent; the next page starts after it.
     const start = cursor ? all.findIndex((invoice) => invoice.number < cursor) : 0;
     const items = start === -1 ? [] : all.slice(start, start + limit);
@@ -315,6 +316,17 @@ export function registerInvoiceRoutes(router: Router) {
   });
 
   // A draft is saved whole, every time: the body is the invoice as it should now be.
+  /*
+   * Only a draft can be thrown away: once sent, an invoice is a record the
+   * client has, and it's credited, not deleted. Its number isn't reused; a gap
+   * in draft numbers is fine, a gap in sent ones isn't.
+   */
+  router.delete("/invoices/:id", ({ db, params }) => {
+    const invoice = findInvoice(db, params.id);
+    requireDraft(invoice);
+    db.invoices.splice(db.invoices.indexOf(invoice), 1);
+  });
+
   router.put("/invoices/:id", ({ db, params, body, now }) => {
     const today = lagosDay(now);
     const invoice = findInvoice(db, params.id);
@@ -412,5 +424,23 @@ export function registerInvoiceRoutes(router: Router) {
     return payment;
   });
 
-  router.get("/invoicing/settings", ({ db }) => db.invoicing);
+  // The rates on offer are fixed here; the defaults and the company come from Settings.
+  router.get("/invoicing/settings", ({ db }): InvoicingSettings => {
+    const { company, finance } = db.settings;
+    return {
+      ...db.invoicing,
+      defaultPaymentTermsDays: finance.defaultPaymentTermsDays,
+      defaultRetentionRate: finance.defaultRetentionRate,
+      chargeVatByDefault: finance.chargeVat,
+      company: {
+        tradingName: company.tradingName,
+        legalName: company.legalName,
+        rcNumber: company.rcNumber,
+        tin: company.tin,
+        address: company.address,
+        bank: company.bank,
+        logo: company.logo,
+      },
+    };
+  });
 }

@@ -10,6 +10,7 @@ import {
 } from "@tanstack/react-query";
 import {
   createInvoice,
+  discardInvoice,
   getInvoice,
   getInvoiceSummary,
   getInvoicingSettings,
@@ -32,6 +33,7 @@ import { reportQueries } from "@/lib/queries/reports";
 
 export interface InvoiceListFilter {
   status?: InvoiceStatus;
+  clientId?: string;
 }
 
 export const invoiceQueries = {
@@ -119,6 +121,22 @@ export function useSaveInvoice() {
     mutationFn: ({ id, input }: { id: string | null; input: InvoiceInput }) =>
       id ? updateInvoice(id, input) : createInvoice(input),
     onSuccess: (invoice) => settle(queryClient, invoice),
+  });
+}
+
+/**
+ * Throw a draft away. The lists and the figures refetch; the draft's own
+ * cache entry is left alone, because the builder page stays mounted (hidden)
+ * after you leave it and would only refetch a 404.
+ */
+export function useDiscardInvoice() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: discardInvoice,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: invoiceQueries.lists() });
+      void queryClient.invalidateQueries({ queryKey: invoiceQueries.summary().queryKey });
+    },
   });
 }
 

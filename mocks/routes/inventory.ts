@@ -2,8 +2,12 @@ import type {
   MaterialRequest,
   PurchaseOrder,
   PurchaseOrderLine,
+  PurchasingSettings,
+  Ref,
   StockLevel,
+  StockMovement,
 } from "@/lib/api/types";
+import { me, nextPaymentRun, raiseOrder } from "../purchasing";
 import {
   created,
   HttpError,
@@ -14,10 +18,8 @@ import {
   isRecord,
   type Router,
 } from "../router";
-import { orderTotals, type Db, type StockLevelRecord } from "../seed";
+import type { Db, StockLevelRecord } from "../seed";
 import { lagosDay } from "../time";
-
-const me = (db: Db) => ({ id: db.currentUser.id, name: db.currentUser.name });
 
 /** A stock level with its catalogue item in full, so a row needs no second request. */
 function toStockLevel(db: Db, level: StockLevelRecord): StockLevel {
@@ -50,6 +52,8 @@ function readOrder(db: Db, body: unknown, today: string) {
     invalid("Choose where it should be delivered.");
 
   if (!Array.isArray(body.lines) || body.lines.length === 0) invalid("Add at least one item.");
+  if (body.lines.length > 20)
+    invalid("An order can have up to 20 items; split it into more orders.");
   const lines = body.lines.map((raw: unknown): PurchaseOrderLine => {
     const entry = isRecord(raw) ? raw : {};
     const item =
@@ -84,8 +88,53 @@ function readOrder(db: Db, body: unknown, today: string) {
     notes = body.notes.trim() || null;
   }
 
+  // One line per item: receiving and bills are matched by item.
+  const seen = new Set<string>();
+  for (const line of lines) {
+    if (seen.has(line.item.id))
+      invalid(`${line.item.name} is on the order twice; put it on one line.`);
+    seen.add(line.item.id);
+  }
+
   return { supplier, deliverTo, lines, expectedDelivery, notes };
 }
+
+/** A quantity in a unit: more than 0, to two decimal places at most (2.35 t). */
+function readQuantity(value: unknown, what: string): number {
+  if (!isAmount(value) || value <= 0) invalid(`Enter how much ${what}.`);
+  if (Math.abs(value * 100 - Math.round(value * 100)) > 1e-6) {
+    invalid("Quantities go to two decimal places at most.");
+  }
+  return value;
+}
+
+/** Whole hundredths, so 6.2 − 1.4 stays 4.8 and not 4.800000000000001. */
+const hundredths = (value: number) => Math.round(value * 100) / 100;
+
+/**
+ * Moves an item's stock at one store up or down. A store that has never held
+ * the item gets a stock level for it, with no reorder level set yet.
+ */
+function adjustStock(db: Db, itemId: string, location: Ref, change: number) {
+  let level = db.stock.find(
+    (entry) => entry.itemId === itemId && entry.location.id === location.id,
+  );
+  if (!level) {
+    level = {
+      id: `stk_${String(db.stock.length + 1).padStart(2, "0")}`,
+      itemId,
+      location: { id: location.id, name: location.name },
+      quantity: 0,
+      reorderLevel: 0,
+    };
+    db.stock.push(level);
+  }
+  level.quantity = hundredths(level.quantity + change);
+}
+
+const onHand = (db: Db, itemId: string, locationId: string) =>
+  db.stock.find((entry) => entry.itemId === itemId && entry.location.id === locationId)?.quantity ??
+  0;
 
 function findOrder(db: Db, id: string | undefined): PurchaseOrder {
   const order = db.purchaseOrders.find((entry) => entry.id === id);
@@ -155,7 +204,10 @@ export function registerInventoryRoutes(router: Router) {
     return [...db.stockMovements].sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
   });
 
-  router.get("/purchasing/settings", ({ db }) => db.purchasing);
+  router.get("/purchasing/settings", ({ db, now }): PurchasingSettings => ({
+    ...db.purchasing,
+    nextPaymentRun: nextPaymentRun(lagosDay(now)),
+  }));
 
   // Waiting ones first, soonest needed first; then the decided ones, newest first.
   router.get("/material-requests", ({ db }) => {
@@ -183,37 +235,9 @@ export function registerInventoryRoutes(router: Router) {
 
   router.get("/purchase-orders/:id", ({ db, params }) => findOrder(db, params.id));
 
-  /*
-   * A new order. The server decides everything a client could get wrong or
-   * fake: the number, the totals, who raised it, and whether it needs
-   * approval (over the threshold) or goes straight to the supplier.
-   */
+  // A new order, raised the same way as one drafted from a quote (see raiseOrder).
   router.post("/purchase-orders", ({ db, body, now }) => {
-    const { supplier, deliverTo, lines, expectedDelivery, notes } = readOrder(
-      db,
-      body,
-      lagosDay(now),
-    );
-    const totals = orderTotals(lines, db.purchasing.vatRate);
-    db.sequences.purchaseOrder += 1;
-    const number = String(db.sequences.purchaseOrder).padStart(4, "0");
-
-    const order: PurchaseOrder = {
-      id: `po_${number}`,
-      code: `PO-${lagosDay(now).slice(0, 4)}-${number}`,
-      supplier: { id: supplier.id, name: supplier.name },
-      deliverTo: { id: deliverTo.id, name: deliverTo.name },
-      lines,
-      ...totals,
-      status: totals.total > db.purchasing.approvalThreshold ? "awaiting_approval" : "ordered",
-      raisedBy: me(db),
-      raisedAt: now.toISOString(),
-      expectedDelivery,
-      notes,
-      decidedBy: null,
-      decidedAt: null,
-    };
-    db.purchaseOrders.push(order);
+    const order = raiseOrder(db, readOrder(db, body, lagosDay(now)), now);
     return created(order, `/purchase-orders/${order.id}`);
   });
 
@@ -224,4 +248,155 @@ export function registerInventoryRoutes(router: Router) {
   router.post("/purchase-orders/:id/reject", ({ db, params, now }) =>
     decideOrder(db, params.id, "reject", now),
   );
+
+  router.get("/stock-movements/:id", ({ db, params }) => {
+    const movement = db.stockMovements.find((entry) => entry.id === params.id);
+    if (!movement) throw new HttpError(404, "not_found", "There's no stock movement with that id.");
+    return movement;
+  });
+
+  /*
+   * Stock moving between the company's own stores: the yard to a site, one
+   * site to another. It can't send more than the store holds. Given an
+   * approved material request, it sends that request, to its site's store.
+   */
+  router.post("/stock-transfers", ({ db, body, now }) => {
+    if (!isRecord(body)) invalid("Send the transfer as a JSON object.");
+    const item =
+      db.stockItems.find((entry) => entry.id === body.itemId) ?? invalid("Choose an item.");
+    const from =
+      db.locations.find((entry) => entry.id === body.fromId) ??
+      invalid("Choose where it comes from.");
+    const to =
+      db.locations.find((entry) => entry.id === body.toId) ?? invalid("Choose where it goes.");
+    if (from.id === to.id) invalid("It has to go to a different store.");
+    const quantity = readQuantity(body.quantity, `${item.unit} of ${item.name} to send`);
+    const available = onHand(db, item.id, from.id);
+    if (quantity > available) {
+      invalid(
+        `${from.name} has ${available} ${item.unit} of ${item.name}, so it can't send ${quantity}.`,
+      );
+    }
+
+    let request: MaterialRequest | undefined;
+    if (body.materialRequestId !== undefined) {
+      request =
+        db.materialRequests.find((entry) => entry.id === body.materialRequestId) ??
+        invalid("There's no material request with that id.");
+      if (request.status !== "approved") {
+        throw new HttpError(409, "not_approved", `${request.code} hasn't been approved.`);
+      }
+      if (request.transfer) {
+        throw new HttpError(
+          409,
+          "already_sent",
+          `${request.code} was sent with ${request.transfer.code}.`,
+        );
+      }
+      if (request.item.id !== item.id) invalid(`${request.code} is for ${request.item.name}.`);
+      const projectId = request.project.id;
+      const siteStore = db.locations.find((entry) => entry.project?.id === projectId);
+      if (siteStore && siteStore.id !== to.id) {
+        invalid(`${request.code} goes to ${siteStore.name}.`);
+      }
+    }
+
+    db.sequences.transfer += 1;
+    const code = `TRF-${String(db.sequences.transfer).padStart(4, "0")}`;
+    adjustStock(db, item.id, from, -quantity);
+    adjustStock(db, item.id, to, quantity);
+    const movement: StockMovement = {
+      id: `mov_${code.toLowerCase()}`,
+      code,
+      kind: "transfer",
+      item: { id: item.id, name: item.name, unit: item.unit },
+      quantity,
+      from: from.name,
+      to: to.name,
+      reference: request?.code ?? null,
+      by: me(db),
+      at: now.toISOString(),
+    };
+    db.stockMovements.push(movement);
+    if (request) {
+      request.transfer = { code, from: { id: from.id, name: from.name }, at: movement.at };
+    }
+    return created(movement, `/stock-movements/${movement.id}`);
+  });
+
+  /*
+   * A delivery against an order: a goods received note (GRN). The stock at
+   * the order's store goes up, its lines record what's arrived, and it
+   * becomes part delivered or received. Nothing can be received beyond what
+   * was ordered: extra is the supplier's to collect.
+   */
+  router.post("/purchase-orders/:id/receive", ({ db, params, body, now }) => {
+    const today = lagosDay(now);
+    const order = findOrder(db, params.id);
+    if (order.status !== "ordered" && order.status !== "part_delivered") {
+      throw new HttpError(
+        409,
+        "not_receivable",
+        order.status === "received"
+          ? `${order.code} has been received in full.`
+          : `${order.code} hasn't gone to the supplier, so nothing can arrive against it.`,
+      );
+    }
+    if (!isRecord(body)) invalid("Send the delivery as a JSON object.");
+    const receivedOn = body.receivedOn;
+    if (!isISODate(receivedOn)) invalid("Date received must be a date, like 2026-10-30.");
+    if (receivedOn > today) invalid("It can't have arrived in the future.");
+    if (receivedOn < lagosDay(new Date(order.raisedAt))) {
+      invalid("That's before the order was raised.");
+    }
+    let deliveryNote: string | null = null;
+    if (body.deliveryNote !== undefined) {
+      if (typeof body.deliveryNote !== "string" || body.deliveryNote.trim().length > 30) {
+        invalid("Keep the delivery note number to 30 characters.");
+      }
+      deliveryNote = body.deliveryNote.trim() || null;
+    }
+    if (!Array.isArray(body.lines) || body.lines.length === 0) invalid("Say what arrived.");
+
+    const arrivals = body.lines.map((raw: unknown) => {
+      const entry = isRecord(raw) ? raw : {};
+      const line =
+        order.lines.find((candidate) => candidate.item.id === entry.itemId) ??
+        invalid("Only items on the order can be received against it.");
+      const quantity = readQuantity(
+        entry.quantity,
+        `${line.item.unit} of ${line.item.name} arrived`,
+      );
+      const outstanding = hundredths(line.quantity - line.received);
+      if (quantity > outstanding) {
+        invalid(`Only ${outstanding} ${line.item.unit} of ${line.item.name} is still to come.`);
+      }
+      return { line, quantity };
+    });
+
+    db.sequences.receipt += 1;
+    const code = `GRN-${String(db.sequences.receipt).padStart(4, "0")}`;
+    // Today's delivery is stamped now; an earlier one, at noon on its day in Lagos.
+    const at = receivedOn === today ? now.toISOString() : `${receivedOn}T11:00:00.000Z`;
+    arrivals.forEach(({ line, quantity }, index) => {
+      line.received = hundredths(line.received + quantity);
+      adjustStock(db, line.item.id, order.deliverTo, quantity);
+      db.stockMovements.push({
+        id: `mov_${code.toLowerCase()}${arrivals.length > 1 ? `-${index + 1}` : ""}`,
+        code,
+        kind: "receipt",
+        item: line.item,
+        quantity,
+        from: order.supplier.name,
+        to: order.deliverTo.name,
+        reference: deliveryNote ? `${order.code} · DN ${deliveryNote}` : order.code,
+        by: me(db),
+        at,
+      });
+    });
+    order.status = order.lines.every((line) => line.received >= line.quantity)
+      ? "received"
+      : "part_delivered";
+    return order;
+  });
 }
