@@ -7,10 +7,8 @@ import { cn } from "@/lib/cn";
 const SECTIONS = [
   { href: "/settings", label: "Company profile" },
   { href: "/settings/finance", label: "Finance & tax" },
-  { href: "/settings/approvals", label: "Approval rules" },
+  { href: "/settings/units", label: "Units of measure" },
   { href: "/settings/notifications", label: "Notifications" },
-  { href: "/settings/security", label: "Security" },
-  { href: "/settings/integrations", label: "Integrations" },
 ] as const;
 
 /** Each section is a page. On a phone, one scrolling row. */

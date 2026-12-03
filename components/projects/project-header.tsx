@@ -1,15 +1,13 @@
 "use client";
 
-import { CalendarRange, Folder, MapPin, Package, Plus, SearchX } from "lucide-react";
+import { CalendarRange, MapPin, Package, Plus, SearchX } from "lucide-react";
 import Link from "next/link";
-import { useLayoutEffect, useState } from "react";
 import { describeError, QueryBoundary } from "@/components/data/query-boundary";
-import { DailyReportSheet } from "@/components/projects/project-forms";
-import { useProjectId } from "@/components/projects/project-link";
+import { projectHref, useProjectId } from "@/components/projects/project-link";
 import {
-  crewLabel,
   describeProjectKind,
   ProjectStatusBadge,
+  reportLabel,
 } from "@/components/projects/project-status";
 import { Avatar } from "@/components/ui/avatar";
 import { Tag } from "@/components/ui/badge";
@@ -30,11 +28,12 @@ import {
   formatDate,
   formatMoney,
   formatMoneyCompact,
-  formatNumber,
   formatPercent,
   formatRelativeDay,
+  formatTime,
 } from "@/lib/format";
 import { useProject } from "@/lib/queries/projects";
+import { useUiStore } from "@/store/ui.store";
 import { capitalize } from "@/lib/utils";
 
 const PROJECTS_CRUMB = { label: "Projects & sites", href: "/projects" };
@@ -53,7 +52,6 @@ export function ProjectHeader() {
           }
           title={<Skeleton className="my-0.5 h-6.5 w-80 max-w-full" />}
           meta={<Skeleton className="h-5 w-120 max-w-full" />}
-          actions={<ProjectActions />}
         />
       }
       errorFallback={({ error, retry }) =>
@@ -64,7 +62,6 @@ export function ProjectHeader() {
             <PageHeader
               breadcrumb={<Breadcrumb items={[PROJECTS_CRUMB, { label: "Project" }]} />}
               title="Project"
-              actions={<ProjectActions />}
             />
             <Card>
               <ErrorState description={describeError(error)} onRetry={retry} />
@@ -109,35 +106,27 @@ function HeaderContent() {
           </span>
         </>
       }
-      actions={<ProjectActions />}
+      actions={<ProjectActions project={project} />}
     />
   );
 }
 
-/** The same on every tab, and they don't need the project loaded. */
-function ProjectActions() {
-  const [reporting, setReporting] = useState(false);
-  // The page stays mounted when it's left; the drawer shouldn't be open on return.
-  useLayoutEffect(() => () => setReporting(false), []);
+/** The same on every tab. Posting a report from site is the one to make easy. */
+function ProjectActions({ project }: { project: ProjectDetail }) {
+  const openMaterialRequest = useUiStore((state) => state.openMaterialRequest);
+  if (project.status === "completed") return null;
   return (
     <>
-      <Button asChild>
-        <Link href="/documents">
-          <Folder />
-          Files
+      <Button onClick={() => openMaterialRequest({ projectId: project.id })}>
+        <Package />
+        Request materials
+      </Button>
+      <Button variant="primary" asChild>
+        <Link href={projectHref(project.id, "reports")}>
+          <Plus />
+          Post report
         </Link>
       </Button>
-      <Button asChild>
-        <Link href="/inventory">
-          <Package />
-          Request materials
-        </Link>
-      </Button>
-      <Button variant="primary" onClick={() => setReporting(true)}>
-        <Plus />
-        Daily report
-      </Button>
-      <DailyReportSheet open={reporting} onOpenChange={setReporting} />
     </>
   );
 }
@@ -182,7 +171,7 @@ export function ProjectStats() {
 }
 
 function StatsSkeleton() {
-  const labels = ["Overall progress", "Spent of budget", "Time remaining", "On site today"];
+  const labels = ["Overall progress", "Spent of budget", "Time remaining", "Last report"];
   return (
     <StatStrip>
       {labels.map((label) => (
@@ -205,7 +194,7 @@ function StatsContent() {
   return (
     <StatStrip>
       <Stat
-        label="Overall progress"
+        label={project.stage ? `Progress · ${project.stage}` : "Overall progress"}
         value={formatPercent(project.progress)}
         meta={
           <Progress
@@ -229,12 +218,16 @@ function StatsContent() {
       />
       <TimeStat project={project} now={now} />
       <Stat
-        label="On site today"
-        value={formatNumber(project.crew?.onSite ?? 0)}
+        label="Last report"
+        value={
+          project.lastReportAt
+            ? capitalize(formatRelativeDay(project.lastReportAt, now))
+            : "None yet"
+        }
         meta={
-          project.crewSplit
-            ? `${formatNumber(project.crewSplit.direct)} direct · ${formatNumber(project.crewSplit.subcontract)} subcontract`
-            : crewLabel(project, now)
+          project.lastReportAt
+            ? `${formatDate(project.lastReportAt, "short")}, ${formatTime(project.lastReportAt)}`
+            : reportLabel(project, now)
         }
       />
     </StatStrip>

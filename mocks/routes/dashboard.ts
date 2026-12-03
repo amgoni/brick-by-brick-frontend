@@ -1,12 +1,14 @@
 import type { ApprovalKind, AttentionItem, DashboardSummary } from "@/lib/api/types";
-import { isServiceDue } from "../equipment";
-import { unitCounts } from "../properties";
-import type { Router } from "../router";
 import { balanceOf, dueOn } from "../invoicing";
-import type { CertificationRecord, Db } from "../seed";
+import { lastReportAt, standing } from "../progress";
+import type { Router } from "../router";
+import type { Db } from "../seed";
 import { lagosDay } from "../time";
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+
+/** A site nobody has reported from in this many days needs a nudge. */
+const QUIET_AFTER_DAYS = 3;
 
 /**
  * What's waiting for a decision, counted from the records themselves, so
@@ -15,7 +17,6 @@ const sum = (values: number[]) => values.reduce((total, value) => total + value,
 export function pendingApprovals(db: Db): Record<ApprovalKind, number> {
   return {
     material_request: db.materialRequests.filter((request) => request.status === "pending").length,
-    timesheet: db.timesheets.filter((timesheet) => timesheet.status === "pending").length,
     purchase_order: db.purchaseOrders.filter((order) => order.status === "awaiting_approval")
       .length,
     variation_order: db.variationOrders.filter((order) => order.status === "pending").length,
@@ -33,6 +34,23 @@ export function registerDashboardRoutes(router: Router) {
 
     const attention: AttentionItem[] = [];
 
+    // The quietest active site: reports are what the dashboard runs on.
+    const cutoff = new Date(now.getTime() - QUIET_AFTER_DAYS * 86_400_000).toISOString();
+    const quiet = active
+      .map((project) => ({ project, last: lastReportAt(db, project.id) }))
+      .filter(({ last }) => last === null || last < cutoff)
+      .sort((a, b) => (a.last ?? "").localeCompare(b.last ?? ""));
+    const quietest = quiet[0];
+    if (quietest) {
+      attention.push({
+        kind: "quiet_site",
+        id: `quiet_site:${quietest.project.id}`,
+        project: { id: quietest.project.id, name: quietest.project.name },
+        lastReportAt: quietest.last,
+        othersQuiet: quiet.length - 1,
+      });
+    }
+
     const low = db.stock
       .filter((level) => level.quantity < level.reorderLevel)
       .sort((a, b) => a.quantity / a.reorderLevel - b.quantity / b.reorderLevel);
@@ -45,7 +63,6 @@ export function registerDashboardRoutes(router: Router) {
         item: { id: lowItem.id, name: lowItem.name, unit: lowItem.unit },
         location: lowest.location,
         quantity: lowest.quantity,
-        unit: lowItem.unit,
         reorderLevel: lowest.reorderLevel,
         othersLow: low.length - 1,
       });
@@ -64,42 +81,11 @@ export function registerDashboardRoutes(router: Router) {
       });
     }
 
-    const serviceDue = db.equipment
-      .filter((item) => isServiceDue(item, now))
-      .sort((a, b) => a.nextService!.dueOn.localeCompare(b.nextService!.dueOn))[0];
-    if (serviceDue?.nextService) {
-      attention.push({
-        kind: "service_due",
-        id: `service_due:${serviceDue.id}`,
-        equipment: { id: serviceDue.id, code: serviceDue.code, name: serviceDue.name },
-        service: serviceDue.nextService.description,
-        dueDate: serviceDue.nextService.dueOn,
-      });
-    }
-
-    const expiring = db.certifications
-      .filter(
-        (cert): cert is CertificationRecord & { expiresOn: string } =>
-          cert.expiresOn !== null && cert.expiresOn >= today && cert.expiresOn <= lagosDay(now, 21),
-      )
-      .sort((a, b) => a.expiresOn.localeCompare(b.expiresOn));
-    const latest = expiring.at(-1);
-    if (latest) {
-      attention.push({
-        kind: "certifications_expiring",
-        id: "certifications_expiring",
-        certification: latest.name,
-        count: expiring.length,
-        latestExpiry: latest.expiresOn,
-      });
-    }
-
-    const units = unitCounts(db.units);
-
     return {
       sites: {
         active: active.length,
-        behindSchedule: active.filter((project) => project.health !== "on_track").length,
+        behindSchedule: active.filter((project) => standing(db, project).health !== "on_track")
+          .length,
       },
       contracts: {
         inProgress: sum(active.map((project) => project.budget)),
@@ -110,13 +96,8 @@ export function registerDashboardRoutes(router: Router) {
         overdue: sum(overdue.map(balanceOf)),
         overdueInvoices: overdue.length,
       },
-      crew: {
-        onSite: sum(active.map((project) => project.crew?.onSite ?? 0)),
-        rostered: sum(active.map((project) => project.crew?.rostered ?? 0)),
-      },
       attention,
       approvals: pendingApprovals(db),
-      sales: { developments: db.developments.length, units },
     };
   });
 }

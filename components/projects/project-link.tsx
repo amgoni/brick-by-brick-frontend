@@ -10,8 +10,9 @@ import { projectQueries } from "@/lib/queries/projects";
 /** The tabs of a project's page; each is a route under /projects/[id]. */
 export const PROJECT_TABS = [
   { tab: undefined, label: "Overview" },
-  { tab: "schedule", label: "Schedule" },
-  { tab: "reports", label: "Daily reports" },
+  { tab: "reports", label: "Reports" },
+  { tab: "notes", label: "Notes" },
+  { tab: "documents", label: "Documents" },
   { tab: "budget", label: "Budget" },
   { tab: "team", label: "Team" },
 ] as const;

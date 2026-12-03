@@ -1,89 +1,90 @@
 import { queryOptions, useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import {
-  createFolder,
-  decideDocument,
-  getDocument,
+  addDocuments,
+  addNote,
+  deleteDocument,
+  deleteNote,
+  listDocumentOwners,
   listDocuments,
-  listFolders,
-  uploadDocument,
-  uploadRevision,
+  listNotes,
+  type ListDocumentsParams,
 } from "@/lib/api/documents";
-import type { DocumentDetail, UploadInput } from "@/lib/api/types";
+import type { RecordType } from "@/lib/api/types";
 
 export const documentQueries = {
   all: () => ["documents"] as const,
-  folders: () =>
+  owners: () =>
     queryOptions({
-      queryKey: [...documentQueries.all(), "folders"],
-      queryFn: ({ signal }) => listFolders({ signal }),
+      queryKey: [...documentQueries.all(), "owners"],
+      queryFn: ({ signal }) => listDocumentOwners({ signal }),
     }),
-  list: (folderId: string) =>
+  list: (params: ListDocumentsParams = {}) =>
     queryOptions({
-      queryKey: [...documentQueries.all(), "list", folderId],
-      queryFn: ({ signal }) => listDocuments(folderId, { signal }),
-    }),
-  detail: (id: string) =>
-    queryOptions({
-      queryKey: [...documentQueries.all(), "detail", id],
-      queryFn: ({ signal }) => getDocument(id, { signal }),
+      queryKey: [...documentQueries.all(), "list", params],
+      queryFn: ({ signal }) => listDocuments(params, { signal }),
     }),
 };
 
-export const useFolders = () => useSuspenseQuery(documentQueries.folders());
-export const useDocuments = (folderId: string) => useSuspenseQuery(documentQueries.list(folderId));
-export const useDocument = (id: string) => useSuspenseQuery(documentQueries.detail(id));
+export const noteQueries = {
+  all: () => ["notes"] as const,
+  list: (record: { type: RecordType; id: string }) =>
+    queryOptions({
+      queryKey: [...noteQueries.all(), record.type, record.id],
+      queryFn: ({ signal }) => listNotes(record, { signal }),
+    }),
+};
+
+export const useDocumentOwners = () => useSuspenseQuery(documentQueries.owners());
+export const useDocuments = (params: ListDocumentsParams = {}) =>
+  useSuspenseQuery(documentQueries.list(params));
+export const useNotes = (record: { type: RecordType; id: string }) =>
+  useSuspenseQuery(noteQueries.list(record));
+
+/** Anything that adds or removes a file changes the lists and their counts. */
+function useRefreshDocuments() {
+  const queryClient = useQueryClient();
+  return () => queryClient.invalidateQueries({ queryKey: documentQueries.all() });
+}
+
+export function useAddDocuments() {
+  const refresh = useRefreshDocuments();
+  return useMutation({ mutationFn: addDocuments, onSettled: refresh });
+}
 
 /**
- * Anything that changes a document answers with it in full: it replaces the
- * cached detail, and the lists and folder counts refetch.
+ * A deleted document also leaves the note or report it came with, so those
+ * refetch too.
  */
-function useDocumentWrite<Variables>(
-  mutationFn: (variables: Variables) => Promise<DocumentDetail>,
-) {
+export function useDeleteDocument() {
   const queryClient = useQueryClient();
+  const refresh = useRefreshDocuments();
   return useMutation({
-    mutationFn,
-    onSuccess: (document) =>
-      queryClient.setQueryData(documentQueries.detail(document.id).queryKey, document),
+    mutationFn: deleteDocument,
     onSettled: () =>
       Promise.all([
-        queryClient.invalidateQueries({ queryKey: [...documentQueries.all(), "list"] }),
-        queryClient.invalidateQueries({ queryKey: documentQueries.folders().queryKey }),
+        refresh(),
+        queryClient.invalidateQueries({ queryKey: noteQueries.all() }),
+        // Site reports and progress updates live under their project.
+        queryClient.invalidateQueries({ queryKey: ["projects"] }),
       ]),
   });
 }
 
-export const useUpload = () => useDocumentWrite((input: UploadInput) => uploadDocument(input));
+export function useAddNote() {
+  const queryClient = useQueryClient();
+  const refresh = useRefreshDocuments();
+  return useMutation({
+    mutationFn: addNote,
+    onSuccess: (note) =>
+      queryClient.invalidateQueries({ queryKey: noteQueries.list(note.record).queryKey }),
+    onSettled: refresh,
+  });
+}
 
-export const useUploadRevision = () =>
-  useDocumentWrite(
-    ({
-      id,
-      input,
-    }: {
-      id: string;
-      input: Pick<UploadInput, "fileName" | "content" | "reviewerId">;
-    }) => uploadRevision(id, input),
-  );
-
-export const useDocumentDecision = () =>
-  useDocumentWrite(
-    ({
-      id,
-      decision,
-      note,
-    }: {
-      id: string;
-      decision: "approve" | "request-changes";
-      note?: string;
-    }) => decideDocument(id, decision, note),
-  );
-
-export function useCreateFolder() {
+export function useDeleteNote() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: createFolder,
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: documentQueries.folders().queryKey }),
+    mutationFn: deleteNote,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: noteQueries.all() }),
   });
 }

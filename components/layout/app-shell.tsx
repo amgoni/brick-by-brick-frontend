@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Logo } from "@/components/brand/logo";
+import { MaterialRequestSheet } from "@/components/inventory/material-request-sheet";
 import { PurchaseOrderSheet } from "@/components/inventory/purchase-order-sheet";
 import { TransferSheet } from "@/components/inventory/transfer-sheet";
 import { NewProjectSheet } from "@/components/projects/new-project-sheet";
@@ -10,7 +11,7 @@ import { TopBar } from "@/components/layout/top-bar";
 /**
  * The frame around every signed-in page: the sidebar from the breakpoint up
  * (a drawer below it), the top bar, the command palette, and the drawers
- * that can be opened from anywhere (a new purchase order).
+ * that can be opened from anywhere (a new purchase order, a material request).
  *
  * It lives in a layout, so it isn't re-rendered or remounted on navigation;
  * only the page inside <main> changes.
@@ -47,6 +48,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <CommandPalette />
       <PurchaseOrderSheet />
       <TransferSheet />
+      <MaterialRequestSheet />
       <NewProjectSheet />
     </div>
   );

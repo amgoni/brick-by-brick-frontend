@@ -1,8 +1,8 @@
 # Brick By Brick: frontend
 
-Construction management for construction and real-estate firms: projects and sites, stock,
-equipment, staff, invoices and property sales in one place. Built for Nigeria first (naira, Lagos
-time), and for phones on site as well as desktops in the office.
+Construction management for construction and real-estate firms: what's happening on each site,
+where the materials go, and who owes the company money, in one place. Built for Nigeria first
+(naira, Lagos time), and for phones on site as well as desktops in the office.
 
 This repository is the web app. The API is
 [brick-by-brick-backend](https://github.com/amgoni/brick-by-brick-backend) (Node, Express,
@@ -11,20 +11,17 @@ run on a stand-in API inside this app that serves data in the same shape.
 
 ## Status
 
-- **Built:** the dashboard; Projects & sites (the project list, and a page per project with
-  overview, schedule, daily reports, budget and team); Inventory (stock on hand, material
-  requests, purchase orders with a new-order form, and stock movements); Invoices (the list,
-  payments and reminders, the invoice builder, and a print page that saves as a PDF); Suppliers
-  (the directory, quote requests compared and awarded, and supplier bills matched to their
-  orders before they're paid); Equipment (the register of owned and hired plant, services,
-  moves, fuel and hours, and a maintenance log); Staff (the directory, attendance today,
-  timesheets to approve, and certifications to renew); Properties (stacking plans, reservations
-  and sales); Clients (the directory with each client's timeline, import from CSV, and the
-  sales pipeline); Reports (five reports with charts, CSV, print and email schedules);
-  Documents (folders, revisions by code, approval); Users & roles (the permission grid, users,
-  the audit log); Settings (company profile, finance defaults, notifications, security).
-- **The field app**, at `/field`: Today on site, the daily report, and every approval in one
-  queue, for phones.
+- **v1, a small core on purpose:** the dashboard (quick actions, reports from site, what needs
+  attention, approvals, active projects); Projects & sites (a page per project with progress by
+  stage, reports from site with photos, notes, documents, budget and team); Inventory (stock,
+  material requests, purchase orders, movements, new stock items); Suppliers, Clients and Staff
+  (directories, each record with its notes and documents); Invoices (the list, payments, the
+  builder, a print page); Documents (every file, filed under the company or a record); Users &
+  roles (users, fixed roles, the audit log); Settings (company, finance, units of measure,
+  notifications).
+- **Parked:** everything else from the design (equipment, timesheets, properties and sales,
+  quotes and supplier bills, reports, the field app, and more) is kept on the `full-design`
+  branch, to come back as add-ons. [docs/roadmap.md](docs/roadmap.md) lists each one.
 - Sign-in is a stand-in page until the backend has sessions.
 
 The designs are a Claude Design export kept locally in `notes/`, which isn't in the repository.

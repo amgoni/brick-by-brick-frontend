@@ -1,6 +1,6 @@
 "use client";
 
-import { Banknote, HardHat, Receipt, Users } from "lucide-react";
+import { Banknote, HardHat, Receipt } from "lucide-react";
 import { describeError, QueryBoundary } from "@/components/data/query-boundary";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -20,12 +20,11 @@ const TILES = [
   { label: "Active sites", icon: HardHat, href: "/projects" },
   { label: "Contract value in progress", icon: Banknote, href: "/projects" },
   { label: "Receivables outstanding", icon: Receipt, href: "/invoices" },
-  { label: "On site today", icon: Users, href: "/staff" },
 ] as const;
 
 const ratio = (part: number, whole: number) => (whole > 0 ? part / whole : 0);
 
-/** The four headline figures. Labels are static, so they're in the first paint. */
+/** The three headline figures. Labels are static, so they're in the first paint. */
 export function KpiTiles() {
   return (
     <section
@@ -60,8 +59,8 @@ export function KpiTiles() {
 
 function Tiles() {
   const { data } = useDashboardSummary();
-  const { sites, contracts, receivables, crew } = data;
-  const [activeSites, contractValue, receivablesTile, onSite] = TILES;
+  const { sites, contracts, receivables } = data;
+  const [activeSites, contractValue, receivablesTile] = TILES;
 
   return (
     <>
@@ -110,18 +109,6 @@ function Tiles() {
             <Badge tone="success">Nothing overdue</Badge>
           )
         }
-      />
-      <StatCard
-        label={onSite.label}
-        icon={<onSite.icon />}
-        href={onSite.href}
-        value={
-          <>
-            {formatNumber(crew.onSite)}{" "}
-            <span className="text-lg font-medium text-ink-3">/ {formatNumber(crew.rostered)}</span>
-          </>
-        }
-        footer={`${formatPercent(ratio(crew.onSite, crew.rostered))} of rostered crew clocked in`}
       />
     </>
   );

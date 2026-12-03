@@ -1,9 +1,10 @@
 "use client";
 
-import { BadgeCheck, CircleCheck, Package, Receipt, Wrench, type LucideIcon } from "lucide-react";
+import { CircleCheck, MessageSquareDashed, Package, Receipt, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { QueryBoundary } from "@/components/data/query-boundary";
-import { suggestedOrder } from "@/components/inventory/inventory-status";
+import { formatQuantity, suggestedOrder } from "@/components/inventory/inventory-status";
+import { projectHref } from "@/components/projects/project-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardHeader, CardTitle } from "@/components/ui/card";
@@ -21,7 +22,6 @@ import type { AttentionItem } from "@/lib/api/types";
 import {
   daysBetween,
   formatCount,
-  formatDate,
   formatMoney,
   formatNumber,
   formatRelativeDay,
@@ -61,7 +61,7 @@ function AttentionList() {
       <EmptyState
         icon={<CircleCheck />}
         title="Nothing needs you right now"
-        description="Low stock, overdue invoices, services and expiring certificates show up here."
+        description="Quiet sites, low stock and overdue invoices show up here."
       />
     );
   }
@@ -119,7 +119,7 @@ function describeAttention(item: AttentionItem, now: Date): AttentionView {
         title: out ? `${item.item.name} is out of stock` : `${item.item.name} running low`,
         description: [
           item.location.name,
-          `${formatNumber(item.quantity, { decimals: 1 })} ${item.unit}, reorder at ${formatNumber(item.reorderLevel)}`,
+          `${formatQuantity(item.quantity, item.item.unit)}, reorder at ${formatNumber(item.reorderLevel)}`,
           item.othersLow > 0 && `${formatCount(item.othersLow, "more item")} low`,
         ]
           .filter(Boolean)
@@ -146,22 +146,23 @@ function describeAttention(item: AttentionItem, now: Date): AttentionView {
         action: { label: "Chase", href: `/invoices?invoice=${item.invoice.id}` },
       };
     }
-    case "service_due":
+    case "quiet_site": {
+      const last = item.lastReportAt
+        ? `Last report ${formatRelativeDay(item.lastReportAt, now)}`
+        : "No reports yet";
       return {
-        icon: Wrench,
+        icon: MessageSquareDashed,
         tone: "warning",
-        title: `${item.equipment.name} service due`,
-        description: `${item.equipment.code} · ${item.service} ${formatRelativeDay(item.dueDate, now)}`,
-        action: { label: "Schedule", href: `/equipment?equipment=${item.equipment.id}` },
+        title: `No news from ${item.project.name}`,
+        description: [
+          last,
+          item.othersQuiet > 0 && `${formatCount(item.othersQuiet, "more site")} quiet`,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        action: { label: "Open", href: projectHref(item.project.id, "reports") },
       };
-    case "certifications_expiring":
-      return {
-        icon: BadgeCheck,
-        tone: "warning",
-        title: `${formatCount(item.count, "certification")} expiring`,
-        description: `${item.certification} · by ${formatDate(item.latestExpiry, "short")}`,
-        action: { label: "Review", href: "/staff" },
-      };
+    }
     default: {
       const unhandled: never = item;
       return unhandled;

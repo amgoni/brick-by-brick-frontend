@@ -85,7 +85,7 @@ export function validatePurchaseOrder(
     }
     const quantity = parseNumber(line.quantity);
     if (quantity === null || quantity <= 0) {
-      found.quantity = item ? `Enter how many ${item.unit}.` : "Enter a quantity.";
+      found.quantity = item ? `Enter how many ${item.unit.symbol}.` : "Enter a quantity.";
     }
     if (parseNumber(line.unitPrice) === null) found.unitPrice = "Enter the price per unit.";
     if (Object.keys(found).length > 0) lines[line.key] = found;
@@ -179,7 +179,7 @@ export function validateDelivery(
     const quantity = parseNumber(raw);
     if (quantity === null || quantity < 0) errors[line.item.id] = "Enter a quantity.";
     else if (quantity > outstanding(line)) {
-      errors[line.item.id] = `Only ${outstanding(line)} ${line.item.unit} still to come.`;
+      errors[line.item.id] = `Only ${outstanding(line)} ${line.item.unit.symbol} still to come.`;
     } else if (quantity > 0) any = true;
   }
   if (!any && Object.keys(errors).length === 0) errors.lines = "Enter what arrived.";

@@ -3,14 +3,14 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   ClipboardPen,
-  Forklift,
+  FileText,
   Handshake,
   HardHat,
+  MessageSquarePlus,
   LoaderCircle,
   Package,
   Plus,
   Receipt,
-  Smartphone,
   Truck,
   User,
   X,
@@ -49,8 +49,12 @@ const CREATE_ACTIONS: { label: string; icon: LucideIcon; href?: string; run?: ()
     icon: Package,
     run: () => useUiStore.getState().openPurchaseOrder(),
   },
-  { label: "New daily site report", href: "/field/report", icon: ClipboardPen },
-  { label: "Field app: today on site", href: "/field", icon: Smartphone },
+  {
+    label: "Request materials",
+    icon: ClipboardPen,
+    run: () => useUiStore.getState().openMaterialRequest(),
+  },
+  { label: "Post a site report", href: "/", icon: MessageSquarePlus },
 ];
 
 // A result opens its own page where there is one, and its section until then.
@@ -62,9 +66,9 @@ const RECORDS: Record<
   invoice: { label: "Invoice", href: (id) => `/invoices?invoice=${id}`, icon: Receipt },
   client: { label: "Client", href: (id) => `/clients?client=${id}`, icon: Handshake },
   supplier: { label: "Supplier", href: (id) => `/suppliers?supplier=${id}`, icon: Truck },
-  equipment: { label: "Equipment", href: (id) => `/equipment?equipment=${id}`, icon: Forklift },
   stock_item: { label: "Stock item", href: () => "/inventory", icon: Package },
-  person: { label: "Person", href: () => "/staff", icon: User },
+  person: { label: "Person", href: (id) => `/staff?person=${id}`, icon: User },
+  document: { label: "Document", href: (id) => `/api/documents/${id}/file`, icon: FileText },
 };
 
 /**

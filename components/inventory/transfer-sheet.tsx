@@ -144,7 +144,7 @@ function TransferForm({ onDone }: { onDone: () => void }) {
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     setRefusal(null);
-    const found = validateTransfer(draft, { available, unit: item?.unit });
+    const found = validateTransfer(draft, { available, unit: item?.unit.symbol });
     if (Object.values(found).some(Boolean)) {
       setErrors(found);
       focusFirstInvalid(form.current ?? document);
@@ -252,7 +252,7 @@ function TransferForm({ onDone }: { onDone: () => void }) {
             value={draft.quantity}
             onValueChange={(value) => update("quantity", value)}
             decimals={item ? unitDecimals(item.unit) : 2}
-            suffix={item?.unit}
+            suffix={item?.unit.symbol}
           />
         </Field>
 

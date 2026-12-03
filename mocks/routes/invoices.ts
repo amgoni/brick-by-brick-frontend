@@ -108,10 +108,18 @@ function readInvoice(db: Db, body: unknown, today: string) {
     if (!isAmount(entry.quantity) || entry.quantity <= 0) {
       invalid(`Enter a quantity above 0 on ${row}.`);
     }
-    const unit = optionalText(entry.unit, "Units", 12);
-    if (!unit) invalid(`Enter a unit on ${row}, such as item or t.`);
+    // The unit comes from the company's list; the line keeps its symbol as it is today.
+    const unit =
+      db.unitsOfMeasure.find((candidate) => candidate.id === entry.unitId) ??
+      invalid(`Choose a unit on ${row}.`);
     if (!isAmount(entry.rate) || entry.rate < 0) invalid(`Enter a rate on ${row}.`);
-    return { description, quantity: entry.quantity, unit, rate: entry.rate };
+    return {
+      description,
+      quantity: entry.quantity,
+      unit: unit.symbol,
+      unitId: unit.id,
+      rate: entry.rate,
+    };
   });
 
   if (typeof body.chargeVat !== "boolean") invalid("Say whether to charge VAT.");
@@ -221,7 +229,7 @@ export function registerInvoiceRoutes(router: Router) {
     const owed = withStatus.filter(({ invoice }) => balanceOf(invoice) > 0);
     const overdue = owed.filter(({ status }) => status === "overdue");
     const drafts = withStatus.filter(({ status }) => status === "draft");
-    const month = db.cashFlow.at(-1);
+    const month = today.slice(0, 7);
 
     const counts = Object.fromEntries(STATUSES.map((status) => [status, 0])) as Record<
       InvoiceStatus,
@@ -239,10 +247,21 @@ export function registerInvoiceRoutes(router: Router) {
         count: overdue.length,
         oldestDueDate: overdue.map(({ invoice }) => dueOn(invoice)).sort()[0] ?? null,
       },
+      // This month's payments in, and what was invoiced this month.
       collected: {
-        month: month?.month ?? today.slice(0, 7),
-        amount: month?.collected ?? 0,
-        invoiced: month?.invoiced ?? 0,
+        month,
+        amount: sum(
+          db.invoices.flatMap((invoice) =>
+            invoice.payments
+              .filter((payment) => payment.receivedOn.startsWith(month))
+              .map((payment) => payment.amount),
+          ),
+        ),
+        invoiced: sum(
+          db.invoices
+            .filter((invoice) => invoice.state === "issued" && invoice.issuedOn.startsWith(month))
+            .map((invoice) => invoiceTotals(invoice).total),
+        ),
       },
       drafts: {
         amount: sum(drafts.map(({ invoice }) => invoiceTotals(invoice).total)),
@@ -355,8 +374,6 @@ export function registerInvoiceRoutes(router: Router) {
 
     invoice.state = "issued";
     addEvent(invoice, now, { title: `Sent to ${invoice.sendTo}`, by: me(db), detail: null });
-    const month = db.cashFlow.find((entry) => entry.month === invoice.issuedOn.slice(0, 7));
-    if (month) month.invoiced += total;
     return toInvoiceDetail(invoice, today);
   });
 
@@ -407,8 +424,6 @@ export function registerInvoiceRoutes(router: Router) {
     };
     invoice.payments.push(payment);
     addEvent(invoice, now, paymentEvent(payment, balanceOf(invoice) <= 0));
-    const month = db.cashFlow.find((entry) => entry.month === receivedOn.slice(0, 7));
-    if (month) month.collected += payment.amount;
 
     return created(
       toInvoiceDetail(invoice, today),

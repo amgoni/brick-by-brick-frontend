@@ -3,12 +3,14 @@ import type {
   BudgetLine,
   Decision,
   IssueInput,
-  Milestone,
+  Page,
+  ProgressInput,
+  ProgressStage,
+  ProgressUpdate,
   Project,
   ProjectDetail,
   ProjectInput,
   ProjectIssue,
-  ProjectPhase,
   ProjectStatus,
   ProjectTeam,
   SiteDetailsInput,
@@ -35,9 +37,25 @@ export function getProject(id: string, options?: Options) {
   return apiFetch<ProjectDetail>(`/projects/${encodeURIComponent(id)}`, options);
 }
 
-/** GET /projects/:id/phases: in programme order. */
-export function listProjectPhases(id: string, options?: Options) {
-  return apiFetch<ProjectPhase[]>(`/projects/${encodeURIComponent(id)}/phases`, options);
+/** GET /progress-stages: in the order a building goes up. */
+export function listProgressStages(options?: Options) {
+  return apiFetch<ProgressStage[]>("/progress-stages", options);
+}
+
+/** GET /projects/:id/progress: newest first. */
+export function listProgressUpdates(id: string, options?: Options) {
+  return apiFetch<ProgressUpdate[]>(`/projects/${encodeURIComponent(id)}/progress`, options);
+}
+
+/**
+ * POST /projects/:id/progress → 201 with the update. The first moves a
+ * project in planning to active; Handover completes it. 409 once it's handed over.
+ */
+export function updateProgress(id: string, input: ProgressInput) {
+  return apiFetch<ProgressUpdate>(`/projects/${encodeURIComponent(id)}/progress`, {
+    method: "POST",
+    body: input,
+  });
 }
 
 /** GET /projects/:id/issues: open ones, most severe first. */
@@ -55,25 +73,16 @@ export function getProjectTeam(id: string, options?: Options) {
   return apiFetch<ProjectTeam>(`/projects/${encodeURIComponent(id)}/team`, options);
 }
 
-export interface ListMilestonesParams {
-  projectId?: string;
-  /** Only milestones due within this many days from today. */
-  dueWithinDays?: number;
-}
-
-/** GET /milestones?projectId=&dueWithinDays= : soonest first. */
-export function listMilestones(params: ListMilestonesParams = {}, options?: Options) {
-  return apiFetch<Milestone[]>("/milestones", { ...options, query: { ...params } });
-}
-
 export interface ListSiteReportsParams {
   projectId?: string;
   limit?: number;
+  /** The `nextCursor` of the page before; left out for the first. */
+  cursor?: string;
 }
 
-/** GET /site-reports?projectId=&limit= : newest first. */
+/** GET /site-reports?projectId=&limit=&cursor= : a page, newest first. */
 export function listSiteReports(params: ListSiteReportsParams = {}, options?: Options) {
-  return apiFetch<SiteReport[]>("/site-reports", { ...options, query: { ...params } });
+  return apiFetch<Page<SiteReport>>("/site-reports", { ...options, query: { ...params } });
 }
 
 export interface ListVariationOrdersParams {
@@ -132,7 +141,7 @@ export function addSubcontractor(id: string, input: SubcontractorInput) {
   });
 }
 
-/** POST /site-reports → 201 with the report. */
+/** POST /site-reports → 201 with the report. 409 once the project's handed over. */
 export function fileSiteReport(input: SiteReportInput) {
   return apiFetch<SiteReport>("/site-reports", { method: "POST", body: input });
 }

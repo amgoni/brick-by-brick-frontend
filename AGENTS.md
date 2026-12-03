@@ -15,6 +15,13 @@ Next.js 16 App Router, React 19, Tailwind CSS 4, TypeScript (strict, `noUnchecke
 The backend (`../bbb-backend`: Node, Express, TypeScript) is being built from scratch; until a
 module's endpoints exist, its screens run on mock data shaped like the future API.
 
+v1 is a small core on purpose: something a firm with no software yet can take in on one
+walkthrough, and a backend small enough to build properly. Dashboard, Projects & sites
+(progress, reports from site, notes, documents, budget, team), Inventory, Suppliers, Staff,
+Invoices, Clients, Documents, Users & roles, Settings. Everything else from the design is parked
+on the `full-design` branch and listed in `docs/roadmap.md`, to come back as add-ons. Don't
+rebuild a parked feature on main unless asked.
+
 ## Commands
 
 `npm run dev` · `build` · `start`. Keep `type-check`, `lint` and `format:check` green.
@@ -25,21 +32,21 @@ module's endpoints exist, its screens run on mock data shaped like the future AP
 app/                    routes and layouts; globals.css holds the design tokens
 app/(app)/              everything inside the app shell (route group: adds nothing to URLs)
 app/(print)/            pages with no shell: an invoice to print or save as a PDF
-app/(field)/            the field app (/field): phone-width, a tab bar instead of the sidebar
 app/api/[...path]/      the mock backend's entry point (becomes a proxy to Express later)
 app/kitchen-sink/       every token and primitive in both themes: check design-system changes here
 components/ui/          primitives, shadcn-style: one family per file, data-slot attrs, cn(), cva, Radix
-components/charts/      ColumnChart, StackedBar, GanttChart (built to the dataviz skill's spec)
 components/data/        QueryBoundary
 components/layout/      app shell: sidebar nav, top bar, mobile nav, menus, command palette
 components/approvals/   approve / reject buttons and the confirm dialog, shared by every module
+components/files/       attaching files: pick, upload as you go, show photos as thumbnails
+components/notes/       NotesPanel: notes with files on any record (project, supplier, client, person)
 components/<module>/    a module's screens and vocabulary (dashboard/, projects/, inventory/, …)
 hooks/                  client hooks (theme, media query, hotkey, debounce, isMac, stored state, URL param)
 lib/api/                the API contract (types.ts), the HTTP client, one file of calls per area
 lib/queries/            TanStack Query: query keys, options and hooks per area
 lib/                    cn.ts, csv.ts, format.ts, nav.ts, theme.ts, utils.ts
 mocks/                  the stand-in backend: Express-shaped router, routes, seed data
-store/                  zustand, for UI state only (the command palette, the purchase order drawer)
+store/                  zustand, for UI state only (the command palette, drawers opened from anywhere)
 ```
 
 ## Data
@@ -59,7 +66,18 @@ store/                  zustand, for UI state only (the command palette, the pur
 - Small collections (projects: tens, not thousands) load whole and filter in the browser. Long
   ones filter and page on the server: `GET /invoices` answers a `Page<T>` of items, a total and a
   `nextCursor` (a proposal awaiting review), read with `useSuspenseInfiniteQuery` and a Load more
-  button. Stock will follow.
+  button. Site reports page the same way. Stock and documents will follow.
+- Files go up on their own first (`POST /uploads`, base64 in the mock), then are attached by id
+  to whatever they're for: a note, a site report, a progress update, or Documents directly
+  (`uploadIds`). Whatever they're attached to, they become documents filed under the same
+  record, so Documents is the one place every file can be found. `useAttachments` does the
+  uploading; a form waits while `uploading` is true.
+- Progress is a stage, not a percentage typed in: the project lead picks the stage the site is at,
+  and the server works the progress out from the stages' weights (`ProgressStage`). The stages
+  are the same for every company for now.
+- Units of measure come from Settings (`GET /units-of-measure`). Stock items reference one
+  (`UnitRef`: symbol and whether it comes whole); invoice lines keep the symbol they were saved
+  with. Format quantities with `formatQuantity(quantity, unit)`, which rounds by the unit.
 - Exports are CSV from raw values (naira, ISO dates). A list that loads whole builds it in the
   browser (`lib/csv.ts`); a paged one asks the server (`GET /invoices/export.csv`), since the
   browser only holds the pages it has loaded.
@@ -104,7 +122,8 @@ store/                  zustand, for UI state only (the command palette, the pur
 - Outline first. One `variant="primary"` button per screen (Button defaults to outline). Badges
   always carry a label. `tabular-nums` where numbers line up in a column (tables, axes, legends);
   proportional digits on a lone headline figure. `font-mono` for codes.
-- Charts: load the dataviz skill first. One data colour (`bg-data`, tints validated with the
+- Charts (none in v1; the chart components are on `full-design`): load the dataviz skill
+  first. One data colour (`bg-data`, tints validated with the
   skill's palette script), solid hairline grids, a legend for 2+ series, and a table view or
   legend that carries every value, so nothing is hover-only.
 - A wide table becomes a list below `md:` (see the dashboard's Active projects), switched in CSS.
@@ -132,10 +151,10 @@ store/                  zustand, for UI state only (the command palette, the pur
   route's params and fetch `/api/projects/undefined` (then show "not found" when you go back).
 - Navigation keeps recent pages mounted (`<Activity>`), so state survives a round trip. Close
   transient UI (menus, popovers) when a page is hidden; see Next's "Preserving UI state" guide.
-- A write whose success removes the thing it was started from (awarding a quote takes it off the
-  "ready" list; a payment that clears a balance hides Record payment) belongs to a component that
+- A write whose success removes the thing it was started from (a payment that clears a balance
+  hides Record payment) belongs to a component that
   stays mounted. TanStack Query drops the `mutate(…, { onSuccess })` callbacks of an unmounted
-  component, so the dialog never closes and the toast never shows. See `QuoteRequestList`.
+  component, so the dialog never closes and the toast never shows.
 - Exact-pinned dependencies (`.npmrc` has `save-exact`), and no version published in the last
   two weeks.
 

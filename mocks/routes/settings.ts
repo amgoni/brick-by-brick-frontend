@@ -1,12 +1,10 @@
 import type {
-  ApprovalRule,
+  AuditKind,
   CompanyProfile,
   FinanceSettings,
   NotificationRule,
-  SecuritySettings,
   Settings,
 } from "@/lib/api/types";
-import { formatMoney } from "@/lib/format";
 import { me } from "../purchasing";
 import { HttpError, invalid, isRecord, optionalText, requiredText, type Router } from "../router";
 import type { Db } from "../seed";
@@ -20,70 +18,15 @@ import { lagosDay } from "../time";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE = /^\+?[\d\s-]{7,20}$/;
-const IDLE_MINUTES = [15, 30, 60, 240, 480];
 /** About 300 KB of image, as base64. */
 const MAX_LOGO_LENGTH = 400_000;
 
 const SECTION_NAMES = {
   company: "the company profile",
   finance: "finance and tax",
-  approvals: "approval rules",
   notifications: "notifications",
-  security: "security",
 } as const;
 type Section = keyof typeof SECTION_NAMES;
-
-/** Who signs off what, from the roles' limits (set in Users & roles). */
-function approvalRules(db: Db): ApprovalRule[] {
-  const limit = (roleId: string) =>
-    db.roles.find((role) => role.id === roleId)?.approvalLimit ?? null;
-  const pm = limit("rol_pm");
-  const accounts = limit("rol_accounts");
-  return [
-    ...(pm
-      ? [
-          {
-            record: "Purchase order",
-            when: `Up to ${formatMoney(pm)}`,
-            first: "Project manager of the site",
-            then: null,
-          },
-          {
-            record: "Purchase order",
-            when: `Above ${formatMoney(pm)}`,
-            first: "Project manager of the site",
-            then: "Director",
-          },
-        ]
-      : [{ record: "Purchase order", when: "Any amount", first: "Director", then: null }]),
-    {
-      record: "Material request",
-      when: "Any amount",
-      first: "Project manager of the site",
-      then: null,
-    },
-    { record: "Timesheet", when: "Weekly", first: "Project manager", then: "HR officer" },
-    {
-      record: "Supplier bill",
-      when: "Matched to its order and delivery",
-      first: "Accountant",
-      then: accounts ? `Director above ${formatMoney(accounts)}` : "Director",
-    },
-    {
-      record: "Variation order",
-      when: "Any change to price or time",
-      first: "Director",
-      then: null,
-    },
-    { record: "Client invoice", when: "Before it's sent", first: "Accountant", then: null },
-    {
-      record: "Drawing revision",
-      when: "A new revision uploaded",
-      first: "Project manager",
-      then: null,
-    },
-  ];
-}
 
 export function toSettings(db: Db, now: Date): Settings {
   const { settings } = db;
@@ -97,14 +40,7 @@ export function toSettings(db: Db, now: Date): Settings {
       nextInvoice: `INV-${year}-${String(db.sequences.invoice + 1).padStart(4, "0")}`,
       nextPurchaseOrder: `PO-${year}-${String(db.sequences.purchaseOrder + 1).padStart(4, "0")}`,
     },
-    approvals: { rules: approvalRules(db), escalateAfter48Hours: settings.escalateAfter48Hours },
     notifications: { rules: settings.notifications, morningDigest: settings.morningDigest },
-    security: {
-      ...settings.security,
-      usersWithoutTwoStep: db.users.filter((user) => user.status === "active" && !user.twoStep)
-        .length,
-    },
-    integrations: settings.integrations,
   };
 }
 
@@ -180,7 +116,6 @@ function readFinance(db: Db, body: Record<string, unknown>): FinanceSettings {
     defaultPaymentTermsDays: body.defaultPaymentTermsDays as number,
     defaultRetentionRate: body.defaultRetentionRate as number,
     chargeVat: bool(body.chargeVat, "charge VAT"),
-    withholdingTax: bool(body.withholdingTax, "deduct withholding tax"),
   };
 }
 
@@ -202,24 +137,13 @@ function readNotifications(db: Db, body: Record<string, unknown>): NotificationR
   });
 }
 
-function readSecurity(body: Record<string, unknown>): SecuritySettings {
-  if (!IDLE_MINUTES.includes(body.idleTimeoutMinutes as number)) {
-    invalid("Choose how long before an idle session signs out.");
-  }
-  return {
-    requireTwoStep: bool(body.requireTwoStep, "require 2-step verification"),
-    singleSignOn: bool(body.singleSignOn, "allow single sign-on"),
-    geofencedClockIn: bool(body.geofencedClockIn, "check location at clock-in"),
-    idleTimeoutMinutes: body.idleTimeoutMinutes as number,
-  };
-}
-
-function audit(
+/** Puts a change in the audit log, as the signed-in user. */
+export function audit(
   db: Db,
   now: Date,
   action: string,
   detail: string | null,
-  kind: "settings" | "security" = "settings",
+  kind: AuditKind = "settings",
 ) {
   db.sequences.audit += 1;
   db.audit.unshift({
@@ -248,18 +172,9 @@ export function registerSettingsRoutes(router: Router) {
       case "finance":
         settings.finance = readFinance(db, body);
         break;
-      case "approvals":
-        settings.escalateAfter48Hours = bool(
-          body.escalateAfter48Hours,
-          "escalate stalled approvals",
-        );
-        break;
       case "notifications":
         settings.notifications = readNotifications(db, body);
         settings.morningDigest = bool(body.morningDigest, "send the morning digest");
-        break;
-      case "security":
-        settings.security = readSecurity(body);
         break;
     }
     audit(
@@ -268,25 +183,6 @@ export function registerSettingsRoutes(router: Router) {
       `updated ${SECTION_NAMES[section]}`,
       "Applies to everyone from their next action",
     );
-    return toSettings(db, now);
-  });
-
-  router.post("/settings/integrations/:key/:action", ({ db, params, now }) => {
-    const integration = db.settings.integrations.find((entry) => entry.key === params.key);
-    if (!integration) throw new HttpError(404, "not_found", "There's no such integration.");
-    if (params.action !== "connect" && params.action !== "disconnect") {
-      throw new HttpError(404, "not_found", "Connect or disconnect.");
-    }
-    const connect = params.action === "connect";
-    if (integration.connected === connect) {
-      throw new HttpError(
-        409,
-        "unchanged",
-        `${integration.name} is already ${connect ? "connected" : "disconnected"}.`,
-      );
-    }
-    integration.connected = connect;
-    audit(db, now, `${connect ? "connected" : "disconnected"} ${integration.name}`, null);
     return toSettings(db, now);
   });
 
@@ -299,6 +195,6 @@ export function registerSettingsRoutes(router: Router) {
     if (session.current)
       throw new HttpError(409, "current_session", "Use Sign out for this browser.");
     db.sessions = db.sessions.filter((entry) => entry.id !== session.id);
-    audit(db, now, `signed out ${session.device}`, session.location, "security");
+    audit(db, now, `signed out ${session.device}`, session.location, "sign_in");
   });
 }

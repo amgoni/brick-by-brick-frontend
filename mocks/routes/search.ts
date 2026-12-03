@@ -1,5 +1,6 @@
 import type { SearchResult } from "@/lib/api/types";
 import { formatMoney } from "@/lib/format";
+import { toDocument } from "../files";
 import { invoiceTotals } from "../invoicing";
 import type { Router } from "../router";
 
@@ -47,9 +48,7 @@ export function registerSearchRoutes(router: Router) {
           kind: "client" as const,
           id: c.id,
           title: c.name,
-          subtitle: [c.kind === "buyer" ? "Property buyer" : "Contract client", c.contact]
-            .filter(Boolean)
-            .join(" · "),
+          subtitle: c.contact ?? c.email,
         },
         text: `${c.name} ${c.contact ?? ""} ${c.email}`,
       })),
@@ -62,15 +61,18 @@ export function registerSearchRoutes(router: Router) {
         },
         text: `${s.name} ${s.category} ${s.contact ?? ""}`,
       })),
-      ...db.equipment.map((e) => ({
-        result: {
-          kind: "equipment" as const,
-          id: e.id,
-          title: `${e.name} · ${e.code}`,
-          subtitle: e.location.name,
-        },
-        text: `${e.name} ${e.code}`,
-      })),
+      ...db.documents.map((record) => {
+        const { owner } = toDocument(db, record);
+        return {
+          result: {
+            kind: "document" as const,
+            id: record.id,
+            title: record.name,
+            subtitle: owner.type === "company" ? "Company documents" : owner.name,
+          },
+          text: record.name,
+        };
+      }),
       ...db.stock.flatMap((level) => {
         const item = db.stockItems.find((entry) => entry.id === level.itemId);
         if (!item) return [];

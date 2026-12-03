@@ -12,6 +12,7 @@ import type {
   PurchaseOrderStatus,
   StockLevel,
   StockMovementKind,
+  UnitRef,
 } from "@/lib/api/types";
 import { formatNumber } from "@/lib/format";
 
@@ -69,15 +70,15 @@ export function suggestedOrder(level: Level): number {
   );
 }
 
-/** Units that only come whole. Tonnes and square metres can be split. */
-const WHOLE_UNITS = new Set(["bags", "pcs", "sheets", "lengths", "rolls", "pails"]);
-
-/** How many decimals a quantity in this unit takes: 0 for bags, 2 for tonnes. */
-export const unitDecimals = (unit: string) => (WHOLE_UNITS.has(unit) ? 0 : 2);
+/**
+ * How many decimals a quantity in this unit takes: 0 for bags, 2 for tonnes.
+ * The company decides which units come whole, in Settings.
+ */
+export const unitDecimals = (unit: Pick<UnitRef, "wholeNumbers">) => (unit.wholeNumbers ? 0 : 2);
 
 /** "38 bags", "6.2 t" */
-export const formatQuantity = (quantity: number, unit: string) =>
-  `${formatNumber(quantity, { decimals: unitDecimals(unit) })} ${unit}`;
+export const formatQuantity = (quantity: number, unit: Pick<UnitRef, "symbol" | "wholeNumbers">) =>
+  `${formatNumber(quantity, { decimals: unitDecimals(unit) })} ${unit.symbol}`;
 
 export const REQUEST_STATUS: Record<MaterialRequestStatus, StatusView> = {
   pending: { label: "Waiting", tone: "warning" },

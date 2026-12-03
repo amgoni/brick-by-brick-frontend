@@ -1,15 +1,20 @@
 import type {
   IssueSeverity,
+  Page,
+  ProgressUpdate,
   Project,
   ProjectDetail,
   ProjectIssue,
   ProjectStatus,
   ProjectType,
   Ref,
+  ScheduleHealth,
   SiteReport,
   Subcontractor,
   VariationOrder,
 } from "@/lib/api/types";
+import { attachmentsOf, fileUploads, readUploadIds } from "../files";
+import { lastReportAt, progressOf, standing } from "../progress";
 import {
   created,
   enumParam,
@@ -23,7 +28,7 @@ import {
   requiredText,
   type Router,
 } from "../router";
-import type { Db, ProjectRecord } from "../seed";
+import type { Db, ProgressRecord, ProjectRecord, SiteReportRecord } from "../seed";
 import { lagosDay } from "../time";
 
 const STATUSES = [
@@ -36,6 +41,7 @@ const STATUSES = [
 const SEVERITY_ORDER: Record<IssueSeverity, number> = { high: 0, medium: 1, low: 2 };
 const SEVERITIES = Object.keys(SEVERITY_ORDER) as IssueSeverity[];
 const TYPES: ProjectType[] = ["residential", "mixed_use", "retail", "commercial", "fit_out"];
+const HEALTH = ["on_track", "at_risk", "delayed"] as const satisfies readonly ScheduleHealth[];
 
 const me = (db: Db): Ref => ({ id: db.currentUser.id, name: db.currentUser.name });
 
@@ -102,7 +108,7 @@ function findProject(db: Db, id: string | undefined): ProjectRecord {
  * that only the project's own page uses. Picked out one by one, so a field
  * added to the record doesn't leak into lists by accident.
  */
-function toListItem(project: ProjectRecord): Project {
+function toListItem(db: Db, project: ProjectRecord): Project {
   return {
     id: project.id,
     code: project.code,
@@ -112,9 +118,7 @@ function toListItem(project: ProjectRecord): Project {
     city: project.city,
     client: project.client,
     status: project.status,
-    health: project.health,
-    stage: project.stage,
-    progress: project.progress,
+    ...standing(db, project),
     budget: project.budget,
     spent: project.spent,
     billed: project.billed,
@@ -123,20 +127,39 @@ function toListItem(project: ProjectRecord): Project {
     pausedDate: project.pausedDate,
     completedDate: project.completedDate,
     manager: project.manager,
-    crew: project.crew,
+    lastReportAt: lastReportAt(db, project.id),
   };
 }
 
-/** The record plus the two figures worked out from elsewhere. */
+/** The record plus what's worked out from elsewhere. */
 function toDetail(db: Db, project: ProjectRecord): ProjectDetail {
   const lines = db.budgets[project.id] ?? [];
-  const subcontractors = db.teams[project.id]?.subcontractors ?? [];
-  const subcontract = sum(subcontractors.map((subcontractor) => subcontractor.crewToday));
   return {
     ...project,
+    ...standing(db, project),
+    lastReportAt: lastReportAt(db, project.id),
     committed: Math.max(project.spent, sum(lines.map((line) => line.committed))),
-    crewSplit: project.crew ? { direct: project.crew.onSite - subcontract, subcontract } : null,
   };
+}
+
+function toProgressUpdate(db: Db, update: ProgressRecord): ProgressUpdate {
+  const project = db.projects.find((entry) => entry.id === update.projectId)!;
+  const stage = db.progressStages.find((entry) => entry.id === update.stageId)!;
+  return {
+    id: update.id,
+    project: { id: project.id, name: project.name },
+    stage: { id: stage.id, name: stage.name },
+    health: update.health,
+    progress: progressOf(db.progressStages, update),
+    note: update.note,
+    attachments: attachmentsOf(db, "progress_update", update.id),
+    author: update.author,
+    createdAt: update.createdAt,
+  };
+}
+
+function toSiteReport(db: Db, report: SiteReportRecord): SiteReport {
+  return { ...report, attachments: attachmentsOf(db, "site_report", report.id) };
 }
 
 /**
@@ -165,14 +188,69 @@ function decide(
 export function registerProjectRoutes(router: Router) {
   router.get("/projects", ({ db, query }) => {
     const status = enumParam(query, "status", STATUSES);
-    return db.projects.filter((project) => !status || project.status === status).map(toListItem);
+    return db.projects
+      .filter((project) => !status || project.status === status)
+      .map((project) => toListItem(db, project));
   });
 
   router.get("/projects/:id", ({ db, params }) => toDetail(db, findProject(db, params.id)));
 
-  router.get("/projects/:id/phases", ({ db, params }) => {
+  // The same stages for every project, in the order a building goes up.
+  router.get("/progress-stages", ({ db }) => db.progressStages);
+
+  // How the project got where it is, newest first.
+  router.get("/projects/:id/progress", ({ db, params }) => {
     const project = findProject(db, params.id);
-    return db.phases[project.id] ?? [];
+    return db.progressUpdates
+      .filter((update) => update.projectId === project.id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((update) => toProgressUpdate(db, update));
+  });
+
+  /*
+   * The project lead moving the site on: the stage it's at, how it's doing,
+   * and a note. The server works out the progress from the stage. The first
+   * update on a project in planning means work has started, so it goes
+   * active; reaching Handover completes it.
+   */
+  router.post("/projects/:id/progress", ({ db, params, body, now }) => {
+    const project = findProject(db, params.id);
+    if (project.status === "completed") {
+      throw new HttpError(409, "completed", `${project.name} has been handed over.`);
+    }
+    if (!isRecord(body)) invalid("Send the update as a JSON object.");
+    const stage =
+      db.progressStages.find((entry) => entry.id === body.stageId) ??
+      invalid("Choose the stage the site is at.");
+    if (!HEALTH.includes(body.health as ScheduleHealth)) invalid("Say how the site is doing.");
+    const note = optionalText(body.note, "The note", 1000);
+    const ids = readUploadIds(db, body.uploadIds);
+
+    db.sequences.progress += 1;
+    const update: ProgressRecord = {
+      id: `upd_${String(db.sequences.progress).padStart(3, "0")}`,
+      projectId: project.id,
+      stageId: stage.id,
+      health: body.health as ScheduleHealth,
+      note,
+      author: me(db),
+      createdAt: now.toISOString(),
+    };
+    db.progressUpdates.push(update);
+    fileUploads(
+      db,
+      ids,
+      { type: "project", id: project.id },
+      { kind: "progress_update", id: update.id },
+      now,
+    );
+    if (project.status === "planning") project.status = "active";
+    if (stage === db.progressStages.at(-1)) {
+      project.status = "completed";
+      project.completedDate = lagosDay(now);
+      project.pausedDate = null;
+    }
+    return created(toProgressUpdate(db, update), `/projects/${project.id}/progress`);
   });
 
   // Open issues, most severe first, then newest.
@@ -195,31 +273,30 @@ export function registerProjectRoutes(router: Router) {
     return db.teams[project.id] ?? { members: [], subcontractors: [] };
   });
 
-  // Soonest first. Filters combine: one project's, and/or due within N days.
-  router.get("/milestones", ({ db, query, now }) => {
-    const projectId = query.get("projectId");
-    let milestones = db.milestones.filter(
-      (milestone) => !projectId || milestone.project.id === projectId,
-    );
-    if (query.has("dueWithinDays")) {
-      const days = intParam(query, "dueWithinDays", { fallback: 365, min: 1, max: 365 });
-      const from = lagosDay(now);
-      const to = lagosDay(now, days);
-      milestones = milestones.filter(
-        (milestone) => milestone.dueDate >= from && milestone.dueDate <= to,
-      );
-    }
-    return milestones.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  });
-
-  // Newest first.
-  router.get("/site-reports", ({ db, query }) => {
+  /*
+   * Newest first, a page at a time: a site reports most days for years.
+   * Across every project, or one's (projectId). `cursor` is the
+   * `nextCursor` of the page before.
+   */
+  router.get("/site-reports", ({ db, query }): Page<SiteReport> => {
     const projectId = query.get("projectId");
     const limit = intParam(query, "limit", { fallback: 10, min: 1, max: 50 });
-    return db.siteReports
+    const cursor = query.get("cursor");
+    const all = db.siteReports
       .filter((report) => !projectId || report.project.id === projectId)
-      .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))
-      .slice(0, limit);
+      .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt) || b.id.localeCompare(a.id));
+    // The cursor is the id of the last report sent; the next page starts after it.
+    const start = cursor ? all.findIndex((report) => report.id === cursor) + 1 : 0;
+    if (cursor && start === 0) {
+      invalid("That cursor isn't one this server gave out. Start again without it.");
+    }
+    const items = all.slice(start, start + limit);
+    const more = start + items.length < all.length;
+    return {
+      items: items.map((report) => toSiteReport(db, report)),
+      total: all.length,
+      nextCursor: more ? (items.at(-1)?.id ?? null) : null,
+    };
   });
 
   // Newest first.
@@ -239,9 +316,9 @@ export function registerProjectRoutes(router: Router) {
   );
 
   /*
-   * A new project starts in planning: nothing spent, billed or rostered, no
-   * phases or budget lines until they're drawn up, and its manager the only
-   * one on the team.
+   * A new project starts in planning: nothing spent or billed, no budget
+   * lines until they're drawn up, no progress until its first update, and
+   * its manager the only one on the team.
    */
   router.post("/projects", ({ db, body }) => {
     const fields = readProject(db, body);
@@ -250,26 +327,19 @@ export function registerProjectRoutes(router: Router) {
       id,
       ...fields,
       status: "planning",
-      health: null,
-      stage: null,
-      progress: 0,
       spent: 0,
       billed: 0,
       pausedDate: null,
       completedDate: null,
-      crew: null,
       permitNumber: null,
       siteEngineer: null,
       store: null,
     };
     db.projects.push(project);
-    db.phases[id] = [];
     db.budgets[id] = [];
     db.issues[id] = [];
     db.teams[id] = {
-      members: [
-        { person: fields.manager, role: "Project manager", leads: null, onSiteToday: false },
-      ],
+      members: [{ person: fields.manager, role: "Project manager", leads: null }],
       subcontractors: [],
     };
     return created(toDetail(db, project), `/projects/${id}`);
@@ -348,71 +418,42 @@ export function registerProjectRoutes(router: Router) {
       name: supplier.name,
       trade: requiredText(body.trade, "their trade", 60),
       contractValue: Math.round(body.contractValue * 100) / 100,
-      crewToday: 0,
     };
     team.subcontractors.push(subcontractor);
     return created(subcontractor, `/projects/${project.id}/team`);
   });
 
-  // The day on one site, filed by whoever's signed in.
+  /*
+   * A report from site: a few words, some photos or documents, or both, as
+   * quick as a WhatsApp message. Its files are filed under the project.
+   */
   router.post("/site-reports", ({ db, body, now }) => {
     if (!isRecord(body)) invalid("Send the report as a JSON object.");
     const project =
       db.projects.find((entry) => entry.id === body.projectId) ?? invalid("Choose a site.");
-    const whole = (value: unknown, label: string, max: number) => {
-      if (!isAmount(value) || !Number.isInteger(value) || value < 0 || value > max) {
-        invalid(`${label} is a whole number from 0 to ${max}.`);
-      }
-      return value;
-    };
-    // From the field app: phases moved on, each to a share complete it's checked against.
-    const phases = db.phases[project.id] ?? [];
-    const progress =
-      body.progress === undefined
-        ? []
-        : Array.isArray(body.progress)
-          ? body.progress.map((entry: unknown) => {
-              if (!isRecord(entry)) invalid("Send progress as a list of phases.");
-              const phase =
-                phases.find((candidate) => candidate.id === entry.phaseId) ??
-                invalid("That phase isn't on this project.");
-              if (!isAmount(entry.progress) || entry.progress < 0 || entry.progress > 1) {
-                invalid(`Progress on ${phase.name} is a share from 0 to 1.`);
-              }
-              return { phase, progress: Math.round(entry.progress * 100) / 100 };
-            })
-          : invalid("Send progress as a list of phases.");
-    const incident = optionalText(body.incident, "The incident", 500);
+    if (project.status === "completed") {
+      throw new HttpError(409, "completed", `${project.name} has been handed over.`);
+    }
+    const text = optionalText(body.body, "The report", 2000) ?? "";
+    const ids = readUploadIds(db, body.uploadIds);
+    if (!text && ids.length === 0) invalid("Write what happened or attach a photo.");
 
-    const report: SiteReport = {
-      id: `rep_${Date.now().toString(36)}`,
+    db.sequences.siteReport += 1;
+    const report: SiteReportRecord = {
+      id: `rep_${String(db.sequences.siteReport).padStart(3, "0")}`,
       project: { id: project.id, name: project.name },
       author: me(db),
       submittedAt: now.toISOString(),
-      title: requiredText(body.title, "what the day was about", 80),
-      crewOnSite: whole(body.crewOnSite, "Crew on site", 2000),
-      weather: requiredText(body.weather, "the weather", 40),
-      hoursLost: whole(body.hoursLost, "Hours lost", 24),
-      photoCount: body.photoCount === undefined ? 0 : whole(body.photoCount, "Photos", 50),
-      summary: requiredText(body.summary, "a summary", 1000),
+      body: text,
     };
     db.siteReports.push(report);
-    for (const { phase, progress: share } of progress) {
-      phase.progress = share;
-      if (share >= 1) phase.status = "done";
-      else if (phase.status === "not_started" && share > 0) phase.status = "on_track";
-    }
-    // A safety incident is also an issue on the project, for someone to deal with.
-    if (incident) {
-      (db.issues[project.id] ??= []).push({
-        id: `iss_${project.code.toLowerCase()}_${Date.now().toString(36)}`,
-        severity: "high",
-        title: "Safety incident reported from site",
-        description: incident,
-        assignee: null,
-        raisedAt: now.toISOString(),
-      });
-    }
-    return created(report, `/site-reports/${report.id}`);
+    fileUploads(
+      db,
+      ids,
+      { type: "project", id: project.id },
+      { kind: "site_report", id: report.id },
+      now,
+    );
+    return created(toSiteReport(db, report), `/site-reports/${report.id}`);
   });
 }

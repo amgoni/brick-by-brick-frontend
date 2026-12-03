@@ -1,6 +1,5 @@
-import type { ClientInput, ClientKind, LeadInput, LeadSource } from "@/lib/api/types";
+import type { ClientInput } from "@/lib/api/types";
 import { parseCsv } from "@/lib/csv";
-import { parseNumber } from "@/lib/utils";
 
 /*
  * Clients' form rules: drafts hold text as typed, are checked on every submit,
@@ -8,7 +7,7 @@ import { parseNumber } from "@/lib/utils";
  * (mocks/routes/clients.ts), including names and emails already on file.
  */
 
-export const LIMITS = { name: 120, contact: 80, email: 254, phone: 20, activity: 500 } as const;
+export const LIMITS = { name: 120, contact: 80, email: 254, phone: 20 } as const;
 
 export const hasErrors = (errors: object) => Object.values(errors).some(Boolean);
 
@@ -19,18 +18,16 @@ const PHONE = /^\+?[\d\s-]{7,20}$/;
 
 export interface ClientDraft {
   name: string;
-  kind: "" | ClientKind;
   contact: string;
   email: string;
   phone: string;
 }
 
-export const EMPTY_CLIENT: ClientDraft = { name: "", kind: "", contact: "", email: "", phone: "" };
+export const EMPTY_CLIENT: ClientDraft = { name: "", contact: "", email: "", phone: "" };
 
 export function validateClient(draft: ClientDraft) {
   const errors: Errors<ClientDraft> = {};
   if (!draft.name.trim()) errors.name = "Enter the client's name.";
-  if (!draft.kind) errors.kind = "Choose what kind of client they are.";
   const email = draft.email.trim();
   if (!email) errors.email = "Enter where invoices go.";
   else if (!EMAIL.test(email)) errors.email = "Enter an email address, like accounts@client.com.";
@@ -44,7 +41,6 @@ export function toClientInput(draft: ClientDraft): ClientInput {
   const phone = draft.phone.trim();
   return {
     name: draft.name.trim(),
-    kind: draft.kind as ClientKind,
     email: draft.email.trim(),
     ...(contact && { contact }),
     ...(phone && { phone }),
@@ -56,15 +52,7 @@ export function toClientInput(draft: ClientDraft): ClientInput {
 // ---------------------------------------------------------------------------
 
 /** The columns an import reads, by header; the order in the file doesn't matter. */
-export const IMPORT_COLUMNS = ["Name", "Type", "Contact", "Email", "Phone"] as const;
-
-/** "Contract", "Contract client", "Buyer", "Property buyer"… to a kind. */
-function readKind(value: string): ClientKind | null {
-  const text = value.trim().toLowerCase();
-  if (text.startsWith("contract")) return "contract";
-  if (text.includes("buyer") || text === "property") return "buyer";
-  return null;
-}
+export const IMPORT_COLUMNS = ["Name", "Contact", "Email", "Phone"] as const;
 
 export interface ImportRow {
   /** Its row in the file, counting the first after the header as 1. */
@@ -89,7 +77,7 @@ export function readImport(text: string): { rows: ImportRow[]; error: string | n
   if (at.Name === -1 || at.Email === -1) {
     return {
       rows: [],
-      error: "The first row needs Name and Email columns (and Type, Contact, Phone).",
+      error: "The first row needs Name and Email columns (and Contact, Phone).",
     };
   }
   const cell = (cells: string[], name: (typeof IMPORT_COLUMNS)[number]) =>
@@ -97,10 +85,8 @@ export function readImport(text: string): { rows: ImportRow[]; error: string | n
 
   const rows = lines.map((cells, position): ImportRow => {
     const name = cell(cells, "Name");
-    const kind = readKind(cell(cells, "Type")) ?? "contract";
     const draft: ClientDraft = {
       name,
-      kind,
       contact: cell(cells, "Contact"),
       email: cell(cells, "Email"),
       phone: cell(cells, "Phone"),
@@ -113,75 +99,9 @@ export function readImport(text: string): { rows: ImportRow[]; error: string | n
 }
 
 /** A file to fill in, with the columns an import reads and an example row. */
-export const IMPORT_TEMPLATE = `${IMPORT_COLUMNS.join(",")}\r\nAdebayo Holdings Ltd,Contract,"Tola Adebayo, Finance",accounts@adebayo.example,0803 000 1122\r\n`;
+export const IMPORT_TEMPLATE = `${IMPORT_COLUMNS.join(",")}\r\nAdebayo Holdings Ltd,"Tola Adebayo, Finance",accounts@adebayo.example,0803 000 1122\r\n`;
 
-// ---------------------------------------------------------------------------
-// The sales pipeline
-// ---------------------------------------------------------------------------
-
-export const LEAD_SOURCES: Record<LeadSource, string> = {
-  website: "Website",
-  referral: "Referral",
-  social: "Social media",
-  walk_in: "Walk-in",
-  agent: "Agent",
-  exhibition: "Exhibition",
-};
-
-export interface LeadDraft {
-  name: string;
-  phone: string;
-  email: string;
-  developmentId: string;
-  interest: string;
-  budget: string;
-  source: "" | LeadSource;
-}
-
-export const EMPTY_LEAD: LeadDraft = {
-  name: "",
-  phone: "",
-  email: "",
-  developmentId: "",
-  interest: "",
-  budget: "",
-  source: "",
-};
-
-export function validateLead(draft: LeadDraft) {
-  const errors: Errors<LeadDraft> = {};
-  if (!draft.name.trim()) errors.name = "Enter their name.";
-  const phone = draft.phone.trim();
-  const email = draft.email.trim();
-  if (!phone && !email) errors.phone = "Enter a phone number or an email, to reach them.";
-  if (phone && !PHONE.test(phone)) errors.phone = "Enter a phone number, like 0803 210 4471.";
-  if (email && !EMAIL.test(email)) errors.email = "Enter an email address, like name@mail.com.";
-  if (!draft.developmentId) errors.developmentId = "Choose the development.";
-  if (!draft.interest.trim()) errors.interest = "Say what they're looking for.";
-  if (!parseNumber(draft.budget)) errors.budget = "Enter their budget.";
-  if (!draft.source) errors.source = "Choose how they found you.";
-  return errors;
-}
-
-export function toLeadInput(draft: LeadDraft): LeadInput {
-  const phone = draft.phone.trim();
-  const email = draft.email.trim();
-  return {
-    name: draft.name.trim(),
-    developmentId: draft.developmentId,
-    interest: draft.interest.trim(),
-    budget: parseNumber(draft.budget) ?? 0,
-    source: draft.source as LeadSource,
-    ...(phone && { phone }),
-    ...(email && { email }),
-  };
-}
-
-/**
- * Flags rows that would be refused as duplicates: a client already on file
- * (by name or email), or a row repeating one above it. The server checks the
- * same; this says so before anything is sent.
- */
+/** Marks rows that repeat a client on file, or a row above, so they're skipped. */
 export function markDuplicates(
   rows: ImportRow[],
   existing: { name: string; email: string }[],

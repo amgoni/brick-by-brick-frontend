@@ -18,6 +18,12 @@ export interface TransferPrefill {
   materialRequestId?: string;
 }
 
+/** What a material request starts with when it's opened from a project. */
+export interface MaterialRequestPrefill {
+  projectId?: string;
+  itemId?: string;
+}
+
 /**
  * Interface state that more than one part of the tree needs. The command
  * palette lives in the app shell, but the top bar's search box, the ⌘K
@@ -45,6 +51,11 @@ interface UiState {
   openTransfer: (prefill?: TransferPrefill) => void;
   setTransferOpen: (open: boolean) => void;
 
+  materialRequestOpen: boolean;
+  materialRequestPrefill: MaterialRequestPrefill;
+  openMaterialRequest: (prefill?: MaterialRequestPrefill) => void;
+  setMaterialRequestOpen: (open: boolean) => void;
+
   /** The new project drawer: Projects & sites and the palette open it. */
   newProjectOpen: boolean;
   setNewProjectOpen: (open: boolean) => void;
@@ -66,6 +77,12 @@ export const useUiStore = create<UiState>()((set) => ({
   transferPrefill: {},
   openTransfer: (prefill = {}) => set({ transferOpen: true, transferPrefill: prefill }),
   setTransferOpen: (open) => set({ transferOpen: open }),
+
+  materialRequestOpen: false,
+  materialRequestPrefill: {},
+  openMaterialRequest: (prefill = {}) =>
+    set({ materialRequestOpen: true, materialRequestPrefill: prefill }),
+  setMaterialRequestOpen: (open) => set({ materialRequestOpen: open }),
 
   newProjectOpen: false,
   setNewProjectOpen: (open) => set({ newProjectOpen: open }),

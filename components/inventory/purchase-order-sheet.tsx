@@ -345,7 +345,7 @@ function PurchaseOrderForm({ onDone }: { onDone: () => void }) {
                       value={line.quantity}
                       onValueChange={(value) => updateLine(line.key, { quantity: value })}
                       decimals={item ? unitDecimals(item.unit) : 2}
-                      suffix={item?.unit}
+                      suffix={item?.unit.symbol}
                     />
                   </Field>
                   <Field

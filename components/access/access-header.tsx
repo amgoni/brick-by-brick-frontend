@@ -1,8 +1,7 @@
 "use client";
 
 import { useSuspenseQueries } from "@tanstack/react-query";
-import { History, UserPlus } from "lucide-react";
-import Link from "next/link";
+import { UserPlus } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useLayoutEffect, useRef, useState } from "react";
 import { QueryBoundary } from "@/components/data/query-boundary";
@@ -35,20 +34,12 @@ export function AccessHeader() {
     <>
       <PageHeader
         title="Users & roles"
-        description="Each person has one role. A role grants actions per module, on all sites or only the sites someone is assigned to. Every change is logged."
+        description="Each person has one role, and the role decides what they can do. Every change is in the audit log."
         actions={
-          <>
-            <Button asChild>
-              <Link href="/users/audit">
-                <History />
-                Audit log
-              </Link>
-            </Button>
-            <Button variant="primary" onClick={() => setInviting(true)}>
-              <UserPlus />
-              Invite user
-            </Button>
-          </>
+          <Button variant="primary" onClick={() => setInviting(true)}>
+            <UserPlus />
+            Invite user
+          </Button>
         }
       />
       <InviteSheet open={inviting} onOpenChange={setInviting} />
@@ -57,8 +48,8 @@ export function AccessHeader() {
 }
 
 const TABS = [
-  { href: "/users", label: "Roles & permissions" },
-  { href: "/users/people", label: "Users" },
+  { href: "/users", label: "Users" },
+  { href: "/users/roles", label: "Roles" },
   { href: "/users/audit", label: "Audit log" },
 ] as const;
 

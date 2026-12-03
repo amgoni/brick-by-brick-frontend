@@ -2,8 +2,6 @@ import { Badge, type BadgeTone } from "@/components/ui/badge";
 import type {
   IssueSeverity,
   ISODate,
-  MilestoneStatus,
-  PhaseStatus,
   Project,
   ProjectStatus,
   ProjectType,
@@ -22,7 +20,7 @@ export interface StatusView {
   tone: BadgeTone;
 }
 
-const HEALTH: Record<ScheduleHealth, StatusView> = {
+export const HEALTH: Record<ScheduleHealth, StatusView> = {
   on_track: { label: "On track", tone: "success" },
   at_risk: { label: "At risk", tone: "warning" },
   delayed: { label: "Delayed", tone: "danger" },
@@ -107,12 +105,21 @@ export function projectKeyDate(
 /** A year after handover, defects the contractor must fix are still its problem. */
 const DEFECTS_PERIOD_DAYS = 365;
 
-/** "48 on site", or why nobody is: "Not mobilised", "Site secured". */
-export function crewLabel(
-  project: Pick<Project, "status" | "crew" | "completedDate">,
+/**
+ * When the site last reported, or why it doesn't: "Reported today", "Last
+ * report 3 days ago", "Not mobilised", "Site secured".
+ */
+export function reportLabel(
+  project: Pick<Project, "status" | "lastReportAt" | "completedDate">,
   now: DateInput,
 ): string {
-  if (project.crew) return `${formatNumber(project.crew.onSite)} on site`;
+  if (project.status === "active") {
+    if (!project.lastReportAt) return "No reports yet";
+    const days = daysBetween(project.lastReportAt, now);
+    if (days <= 0) return "Reported today";
+    if (days === 1) return "Reported yesterday";
+    return `Last report ${formatNumber(days)} days ago`;
+  }
   switch (project.status) {
     case "planning":
       return "Not mobilised";
@@ -122,25 +129,11 @@ export function crewLabel(
       return project.completedDate && daysBetween(project.completedDate, now) <= DEFECTS_PERIOD_DAYS
         ? "Defects period"
         : "Closed out";
-    case "active":
-      return "Nobody rostered";
   }
 }
 
-export const MILESTONE_STATUS: Record<MilestoneStatus, StatusView> = {
-  planned: { label: "Planned", tone: "neutral" },
-  on_track: { label: "On track", tone: "success" },
-  at_risk: { label: "At risk", tone: "warning" },
-  missed: { label: "Missed", tone: "danger" },
-  done: { label: "Done", tone: "success" },
-};
-
-export const PHASE_STATUS: Record<PhaseStatus, StatusView> = {
-  not_started: { label: "Not started", tone: "neutral" },
-  on_track: { label: "On track", tone: "success" },
-  slipping: { label: "Slipping", tone: "warning" },
-  done: { label: "Done", tone: "neutral" },
-};
+/** A site nobody has reported from in this many days is quiet. The server uses the same. */
+export const QUIET_AFTER_DAYS = 3;
 
 export const ISSUE_SEVERITY: Record<IssueSeverity, StatusView> = {
   high: { label: "High", tone: "danger" },

@@ -70,7 +70,7 @@ function Users() {
       {
         onSuccess: (saved) =>
           toast.success(`${saved.name} is now ${saved.role.name}`, {
-            description: `Access: ${saved.access}.`,
+            description: "It applies from their next action.",
           }),
         onError: (error) =>
           toast.error(`${user.name}'s role wasn't changed`, {
@@ -84,11 +84,8 @@ function Users() {
       <CardHeader>
         <CardTitle>{filterRole ? `${filterRole.name}s` : "Everyone who can sign in"}</CardTitle>
         <CardDescription>
-          {formatCount(shown.length, "user")}
-          {filterRole
-            ? ""
-            : `, ${formatCount(users.filter((user) => user.external).length, "client user")}`}
-          . A change of role is logged, and applies on their next action.
+          {formatCount(shown.length, "user")}. A change of role is logged, and applies on their next
+          action.
         </CardDescription>
         {filterRole && (
           <CardAction>
@@ -99,12 +96,11 @@ function Users() {
           </CardAction>
         )}
       </CardHeader>
-      <Table className="min-w-200">
+      <Table className="min-w-170">
         <TableHeader>
           <TableRow>
             <TableHead>User</TableHead>
             <TableHead>Role</TableHead>
-            <TableHead>Access to</TableHead>
             <TableHead>Sign-in</TableHead>
             <TableHead>Last active</TableHead>
           </TableRow>
@@ -139,7 +135,6 @@ function Users() {
                   ))}
                 </Select>
               </TableCell>
-              <TableCell className="text-ink-2">{user.access}</TableCell>
               <TableCell>
                 <UserStatus user={user} />
               </TableCell>
@@ -161,10 +156,9 @@ function Users() {
 const KIND: Record<AuditEntry["kind"], { label: string; tone: "neutral" | "info" | "danger" }> = {
   sign_in: { label: "Sign-in", tone: "neutral" },
   role_change: { label: "Role change", tone: "info" },
-  assignment: { label: "Assignment", tone: "info" },
-  security: { label: "Security", tone: "danger" },
   invite: { label: "Invite", tone: "neutral" },
   settings: { label: "Settings", tone: "neutral" },
+  record: { label: "Record", tone: "info" },
 };
 
 export function AuditLog() {

@@ -3,7 +3,6 @@
 import { Search, UsersRound, X } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 import { ClientPanel, ClientPanelSkeleton } from "@/components/clients/client-panel";
-import { CLIENT_KINDS } from "@/components/clients/clients-header";
 import { QueryBoundary } from "@/components/data/query-boundary";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -24,18 +23,29 @@ import {
 } from "@/components/ui/table";
 import { useIsDesktop } from "@/hooks/use-media-query";
 import { useUrlParam } from "@/hooks/use-url-param";
-import type { ClientKind, ClientSummary } from "@/lib/api/types";
-import { formatDate, formatMoney, formatMoneyCompact, formatRelativeDay } from "@/lib/format";
-import { capitalize } from "@/lib/utils";
+import type { ClientSummary } from "@/lib/api/types";
+import { formatMoney, formatMoneyCompact } from "@/lib/format";
 import { useClients } from "@/lib/queries/clients";
 
 /*
  * Tens of clients, so the directory loads whole and filters in the browser.
- * The selected one is in the URL (?client=cli_crestview): a unit's buyer, an
- * invoice's client and Ctrl K all link straight to them.
+ * The selected one is in the URL (?client=cli_crestview): an invoice's
+ * client and Ctrl K link straight to them.
  */
 
-type Filter = "all" | ClientKind;
+type Filter = "all" | "owing" | "overdue";
+
+const FILTERS: {
+  value: Exclude<Filter, "all">;
+  label: string;
+  test: (client: ClientSummary) => boolean;
+}[] = [
+  { value: "owing", label: "Owe money", test: (client) => client.outstanding > 0 },
+  { value: "overdue", label: "Overdue", test: (client) => client.overdue > 0 },
+];
+
+const passes = (client: ClientSummary, filter: Filter) =>
+  filter === "all" || FILTERS.find((entry) => entry.value === filter)!.test(client);
 
 export function ClientDirectory() {
   const [query, setQuery] = useState("");
@@ -95,15 +105,19 @@ function DirectorySkeleton() {
 }
 
 function matches(client: ClientSummary, words: string[]) {
-  const text = [client.name, client.contact ?? "", ...client.links.map((link) => link.name)]
+  const text = [
+    client.name,
+    client.contact ?? "",
+    ...client.projects.map((project) => project.name),
+  ]
     .join(" ")
     .toLowerCase();
   return words.every((word) => text.includes(word));
 }
 
-/** "Ikoyi Crest Towers", or "Lekki Palms Residences · A-03 +2". */
+/** "Ikoyi Crest Towers", or "Ikoyi Crest Towers +1". */
 function linkedTo(client: ClientSummary) {
-  const [first, ...rest] = client.links;
+  const [first, ...rest] = client.projects;
   if (!first) return "—";
   return rest.length ? `${first.name} +${rest.length}` : first.name;
 }
@@ -121,13 +135,12 @@ function Directory({ query, onClearSearch }: { query: string; onClearSearch: () 
   const [filter, setFilter] = useState<Filter>("all");
   const [selectedId, select] = useUrlParam("client");
   const desktop = useIsDesktop();
-  const now = new Date();
 
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const searched = clients.filter((client) => matches(client, words));
   // Who owes most first: they're the ones most often looked up.
   const shown = searched
-    .filter((client) => filter === "all" || client.kind === filter)
+    .filter((client) => passes(client, filter))
     .sort((a, b) => b.outstanding - a.outstanding || a.name.localeCompare(b.name));
   const selected =
     clients.find((client) => client.id === selectedId) ?? (desktop ? shown[0] : undefined);
@@ -139,19 +152,15 @@ function Directory({ query, onClearSearch }: { query: string; onClearSearch: () 
       <ChipGroup
         value={filter}
         onValueChange={(value) => setFilter(value as Filter)}
-        aria-label="Client type"
+        aria-label="Show"
         className="max-md:scrollbar-none max-md:flex-nowrap max-md:overflow-x-auto"
       >
         <Chip value="all" count={searched.length}>
           All
         </Chip>
-        {(Object.keys(CLIENT_KINDS) as ClientKind[]).map((kind) => (
-          <Chip
-            key={kind}
-            value={kind}
-            count={searched.filter((client) => client.kind === kind).length}
-          >
-            {CLIENT_KINDS[kind].plural}
+        {FILTERS.map((entry) => (
+          <Chip key={entry.value} value={entry.value} count={searched.filter(entry.test).length}>
+            {entry.label}
           </Chip>
         ))}
       </ChipGroup>
@@ -162,7 +171,7 @@ function Directory({ query, onClearSearch }: { query: string; onClearSearch: () 
             <EmptyState
               icon={<UsersRound />}
               title="No clients match"
-              description="Try another name, project or unit."
+              description="Try another name or project."
               action={
                 <Button
                   size="sm"
@@ -205,9 +214,8 @@ function Directory({ query, onClearSearch }: { query: string; onClearSearch: () 
                 <TableHeader>
                   <TableRow>
                     <TableHead>Client</TableHead>
-                    <TableHead>Linked to</TableHead>
+                    <TableHead>Projects</TableHead>
                     <TableHead numeric>Outstanding</TableHead>
-                    <TableHead className="hidden @[44rem]:table-cell">Last contact</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -235,9 +243,9 @@ function Directory({ query, onClearSearch }: { query: string; onClearSearch: () 
                               >
                                 {client.name}
                               </button>
-                              <div className="text-sm text-ink-3">
-                                {CLIENT_KINDS[client.kind].label}
-                              </div>
+                              {client.contact && (
+                                <div className="text-sm text-ink-3">{client.contact}</div>
+                              )}
                             </div>
                           </div>
                         </TableCell>
@@ -249,15 +257,6 @@ function Directory({ query, onClearSearch }: { query: string; onClearSearch: () 
                             </span>
                             <Standing client={client} />
                           </div>
-                        </TableCell>
-                        <TableCell className="hidden text-sm text-ink-2 @[44rem]:table-cell">
-                          {client.lastContact ? (
-                            <span title={formatDate(client.lastContact)}>
-                              {capitalize(formatRelativeDay(client.lastContact, now))}
-                            </span>
-                          ) : (
-                            "—"
-                          )}
                         </TableCell>
                       </TableRow>
                     );

@@ -9,7 +9,6 @@ export function registerMeRoutes(router: Router) {
     const pending = pendingApprovals(db);
     return {
       inventory: pending.material_request + pending.purchase_order,
-      staff: pending.timesheet,
       unreadNotifications: db.notifications.filter((n) => !n.read).length,
     };
   });

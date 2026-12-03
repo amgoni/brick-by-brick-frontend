@@ -4,7 +4,6 @@ import {
   getSettings,
   listSessions,
   saveSettings,
-  setIntegration,
   type SettingsSection,
 } from "@/lib/api/settings";
 import type { Settings, SettingsInput } from "@/lib/api/types";
@@ -54,11 +53,6 @@ type SectionSave = {
 
 export const useSaveSettings = () =>
   useSettingsWrite(({ section, input }: SectionSave) => saveSettings(section, input));
-
-export const useSetIntegration = () =>
-  useSettingsWrite(({ key, connect }: { key: string; connect: boolean }) =>
-    setIntegration(key, connect),
-  );
 
 export function useEndSession() {
   const queryClient = useQueryClient();

@@ -1,4 +1,4 @@
-import type { CertificationInput, EmploymentType, StaffInput } from "@/lib/api/types";
+import type { EmploymentType, StaffInput } from "@/lib/api/types";
 
 /*
  * Staff's form rules: each draft holds text as typed, is checked on every
@@ -6,7 +6,7 @@ import type { CertificationInput, EmploymentType, StaffInput } from "@/lib/api/t
  * (mocks/routes/staff.ts) and has the last word.
  */
 
-export const LIMITS = { name: 80, role: 60, phone: 20, certificate: 80, query: 200 } as const;
+export const LIMITS = { name: 80, role: 60, phone: 20 } as const;
 
 export const hasErrors = (errors: object) => Object.values(errors).some(Boolean);
 
@@ -50,39 +50,5 @@ export function toStaffInput(draft: PersonDraft): StaffInput {
     employment: draft.employment as EmploymentType,
     workplaceId: draft.workplaceId,
     ...(phone && { phone }),
-  };
-}
-
-export interface CertificationDraft {
-  personId: string;
-  name: string;
-  /** Unticked for a certificate that doesn't expire. */
-  expires: boolean;
-  expiresOn: string;
-}
-
-export const emptyCertification = (personId = "", name = ""): CertificationDraft => ({
-  personId,
-  name,
-  expires: true,
-  expiresOn: "",
-});
-
-export function validateCertification(draft: CertificationDraft, { today }: { today: string }) {
-  const errors: Errors<CertificationDraft> = {};
-  if (!draft.personId) errors.personId = "Choose who holds it.";
-  if (!draft.name.trim()) errors.name = "Enter the certificate, like Working at height.";
-  if (draft.expires) {
-    if (!draft.expiresOn) errors.expiresOn = "Pick the day it expires.";
-    else if (draft.expiresOn <= today) errors.expiresOn = "It has to expire after today.";
-  }
-  return errors;
-}
-
-export function toCertificationInput(draft: CertificationDraft): CertificationInput {
-  return {
-    personId: draft.personId,
-    name: draft.name.trim(),
-    ...(draft.expires && { expiresOn: draft.expiresOn }),
   };
 }

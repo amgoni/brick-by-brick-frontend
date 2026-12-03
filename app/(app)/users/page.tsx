@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { RolesEditor } from "@/components/access/roles-editor";
+import { UsersList } from "@/components/access/users-list";
 
-export const metadata: Metadata = { title: "Roles & permissions" };
+export const metadata: Metadata = { title: "Users" };
 
-export default function RolesPage() {
-  return <RolesEditor />;
+export default function UsersPage() {
+  return <UsersList />;
 }

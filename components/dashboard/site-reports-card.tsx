@@ -1,69 +1,50 @@
 "use client";
 
-import { ClipboardList } from "lucide-react";
 import { QueryBoundary } from "@/components/data/query-boundary";
-import { projectHref } from "@/components/projects/project-link";
-import { Avatar } from "@/components/ui/avatar";
-import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { EmptyState } from "@/components/ui/empty-state";
-import { List, ListItem, ListItemContent, ListItemTitle } from "@/components/ui/list";
-import { ListSkeleton } from "@/components/ui/skeleton";
-import { formatDateTime } from "@/lib/format";
-import { useSiteReports } from "@/lib/queries/projects";
+import { REPORT_COMPOSER_ID } from "@/components/dashboard/quick-actions";
+import { NoReports, SiteReportComposer, SiteReportItem } from "@/components/projects/site-reports";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ListSkeleton, Skeleton } from "@/components/ui/skeleton";
+import { useLatestSiteReports } from "@/lib/queries/projects";
 
+/**
+ * Reports from site, right on the dashboard: post one (a few lines and some
+ * photos, as on WhatsApp) and read the latest from every site.
+ */
 export function SiteReportsCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Latest site reports</CardTitle>
-        <CardDescription>Submitted from the field app</CardDescription>
+        <CardTitle>Reports from site</CardTitle>
+        <CardDescription>What happened today, in a few lines and some photos</CardDescription>
       </CardHeader>
-      <QueryBoundary fallback={<ListSkeleton rows={3} />}>
-        <ReportList />
-      </QueryBoundary>
+      <CardContent className="flex flex-col gap-5">
+        <div id={REPORT_COMPOSER_ID}>
+          <QueryBoundary fallback={<Skeleton className="h-36" />}>
+            <SiteReportComposer primary />
+          </QueryBoundary>
+        </div>
+        <QueryBoundary fallback={<ListSkeleton rows={3} />}>
+          <Latest />
+        </QueryBoundary>
+      </CardContent>
     </Card>
   );
 }
 
-function ReportList() {
-  const { data: reports } = useSiteReports({ limit: 3 });
+function Latest() {
+  const { data } = useLatestSiteReports({ limit: 3 });
   const now = new Date();
-
-  if (reports.length === 0) {
-    return (
-      <EmptyState
-        icon={<ClipboardList />}
-        title="No reports yet"
-        description="Daily reports filed from site appear here."
-        className="py-8"
-      />
-    );
-  }
-
-  // Each opens its project's reports, where the rest of them are.
+  if (data.items.length === 0) return <NoReports />;
   return (
-    <List>
-      {reports.map((report) => (
-        <ListItem
-          key={report.id}
-          href={projectHref(report.project.id, "reports")}
-          className="items-start"
-        >
-          <Avatar name={report.author.name} />
-          <ListItemContent>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-              <ListItemTitle>{report.project.name}</ListItemTitle>
-              <time dateTime={report.submittedAt} className="text-sm text-ink-3">
-                {formatDateTime(report.submittedAt, now)}
-              </time>
-            </div>
-            <p className="mt-0.5 text-sm text-ink-3">
-              {report.author.name} · {report.crewOnSite} on site
-            </p>
-            <p className="mt-1.5 line-clamp-2 text-md text-ink-2">{report.summary}</p>
-          </ListItemContent>
-        </ListItem>
-      ))}
-    </List>
+    <section aria-label="Latest reports" className="border-t border-line pt-4">
+      <ol className="flex flex-col divide-y divide-line">
+        {data.items.map((report) => (
+          <li key={report.id} className="py-4 first:pt-0 last:pb-0">
+            <SiteReportItem report={report} showProject now={now} />
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }

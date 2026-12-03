@@ -1,19 +1,15 @@
 "use client";
 
-import { FileCheck2, FileWarning, Plus } from "lucide-react";
-import { SupplierDecision, SupplierStatement } from "@/components/suppliers/supplier-actions";
-import {
-  documentState,
-  DOCUMENT_KINDS,
-  formatOnTime,
-  SupplierStatusBadge,
-} from "@/components/suppliers/supplier-status";
-import { Badge, Tag } from "@/components/ui/badge";
+import { Plus } from "lucide-react";
+import { RecordDocuments } from "@/components/documents/document-list";
+import { NotesPanel } from "@/components/notes/notes-panel";
+import { SupplierDecision } from "@/components/suppliers/supplier-actions";
+import { formatOnTime, SupplierStatusBadge } from "@/components/suppliers/supplier-status";
+import { Tag } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DescriptionItem, DescriptionList } from "@/components/ui/description-list";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { SupplierDetail } from "@/lib/api/types";
-import { cn } from "@/lib/cn";
 import { formatMoney, formatMoneyCompact, formatNumber } from "@/lib/format";
 import { useSupplier } from "@/lib/queries/suppliers";
 import { useUiStore } from "@/store/ui.store";
@@ -110,32 +106,6 @@ function PanelContent({ supplier, showTitle }: { supplier: SupplierDetail; showT
         </DescriptionItem>
       </DescriptionList>
 
-      <section aria-labelledby={`${supplier.id}-documents`} className="border-b border-line">
-        <h3 id={`${supplier.id}-documents`} className="px-4.5 pt-3.5 pb-1 text-md font-semibold">
-          Compliance documents
-        </h3>
-        <ul>
-          {DOCUMENT_KINDS.map(({ kind, label }) => {
-            const state = documentState(
-              supplier.documents.find((document) => document.kind === kind),
-              now,
-            );
-            const fine = state.tone === "success";
-            const Icon = fine ? FileCheck2 : FileWarning;
-            return (
-              <li key={kind} className="flex items-center gap-3 px-4.5 py-2.5">
-                <Icon
-                  aria-hidden="true"
-                  className={cn("size-4 shrink-0", fine ? "text-ink-3" : "text-warning")}
-                />
-                <span className="min-w-0 flex-1 text-md">{label}</span>
-                <Badge tone={state.tone}>{state.label}</Badge>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
-
       <div className="flex flex-wrap items-center gap-2 px-4.5 py-3.5">
         <Button
           size="sm"
@@ -145,7 +115,6 @@ function PanelContent({ supplier, showTitle }: { supplier: SupplierDetail; showT
           <Plus />
           New purchase order
         </Button>
-        <SupplierStatement supplier={supplier} />
         <SupplierDecision supplier={supplier} />
         {blocked && (
           <p className="w-full text-sm text-ink-3">
@@ -153,6 +122,32 @@ function PanelContent({ supplier, showTitle }: { supplier: SupplierDetail; showT
           </p>
         )}
       </div>
+
+      <PanelSection title="Notes" id={`${supplier.id}-notes`}>
+        <NotesPanel record={{ type: "supplier", id: supplier.id }} name={supplier.name} />
+      </PanelSection>
+      <PanelSection title="Documents" id={`${supplier.id}-documents`}>
+        <RecordDocuments owner={{ type: "supplier", id: supplier.id }} name={supplier.name} />
+      </PanelSection>
     </div>
+  );
+}
+
+function PanelSection({
+  title,
+  id,
+  children,
+}: {
+  title: string;
+  id: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-3 border-t border-line px-4.5 py-4">
+      <h3 id={id} className="text-md font-semibold">
+        {title}
+      </h3>
+      {children}
+    </section>
   );
 }

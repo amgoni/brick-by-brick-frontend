@@ -143,7 +143,7 @@ function DeliveryForm({
             <NumberInput
               value={draft.quantities[line.item.id] ?? ""}
               decimals={unitDecimals(line.item.unit)}
-              suffix={line.item.unit}
+              suffix={line.item.unit.symbol}
               onValueChange={(value) => {
                 setDraft((current) => ({
                   ...current,

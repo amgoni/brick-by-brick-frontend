@@ -2,12 +2,12 @@ import type {
   MaterialRequest,
   PurchaseOrder,
   PurchaseOrderLine,
-  PurchasingSettings,
   Ref,
+  StockItem,
   StockLevel,
   StockMovement,
 } from "@/lib/api/types";
-import { me, nextPaymentRun, raiseOrder } from "../purchasing";
+import { me, raiseOrder } from "../purchasing";
 import {
   created,
   HttpError,
@@ -16,6 +16,8 @@ import {
   isAmount,
   isISODate,
   isRecord,
+  optionalText,
+  requiredText,
   type Router,
 } from "../router";
 import type { Db, StockLevelRecord } from "../seed";
@@ -60,7 +62,7 @@ function readOrder(db: Db, body: unknown, today: string) {
       db.stockItems.find((candidate) => candidate.id === entry.itemId) ??
       invalid("Choose items from the catalogue.");
     if (!isAmount(entry.quantity) || entry.quantity <= 0) {
-      invalid(`Enter how many ${item.unit} of ${item.name} to order.`);
+      invalid(`Enter how many ${item.unit.symbol} of ${item.name} to order.`);
     }
     if (!isAmount(entry.unitPrice) || entry.unitPrice < 0) {
       invalid(`Enter a unit price for ${item.name}.`);
@@ -194,7 +196,47 @@ export function registerInventoryRoutes(router: Router) {
       .map((level) => toStockLevel(db, level));
   });
 
-  router.get("/stock-items", ({ db }) => db.stockItems);
+  // The catalogue, by name.
+  router.get("/stock-items", ({ db }) =>
+    [...db.stockItems].sort((a, b) => a.name.localeCompare(b.name)),
+  );
+
+  /*
+   * Something new for the catalogue, counted in one of the company's units.
+   * The server gives it a SKU if it hasn't one; a SKU that's taken is a 409.
+   * It's valued at the cost entered until it's first bought.
+   */
+  router.post("/stock-items", ({ db, body }) => {
+    if (!isRecord(body)) invalid("Send the item as a JSON object.");
+    const name = requiredText(body.name, "the item's name", 80);
+    if (db.stockItems.some((entry) => entry.name.toLowerCase() === name.toLowerCase())) {
+      throw new HttpError(409, "already_exists", `${name} is already in the catalogue.`);
+    }
+    const category = requiredText(body.category, "a category", 40);
+    const unit =
+      db.unitsOfMeasure.find((entry) => entry.id === body.unitId) ??
+      invalid("Choose the unit it's counted in.");
+    if (!isAmount(body.unitCost) || body.unitCost < 0) invalid("Enter what one costs.");
+    let sku = optionalText(body.sku, "The SKU", 20)?.toUpperCase() ?? null;
+    if (sku && !/^[A-Z0-9][A-Z0-9-]*$/.test(sku)) {
+      invalid("Use letters, numbers and dashes in the SKU, like CEM-425.");
+    }
+    if (sku && db.stockItems.some((entry) => entry.sku === sku)) {
+      throw new HttpError(409, "sku_taken", `${sku} is already another item's SKU.`);
+    }
+    db.sequences.stockItem += 1;
+    sku ??= `ITM-${String(db.sequences.stockItem).padStart(4, "0")}`;
+    const item: StockItem = {
+      id: `itm_${sku.toLowerCase().replace(/[^a-z0-9]+/g, "")}`,
+      sku,
+      name,
+      category,
+      unit: { id: unit.id, symbol: unit.symbol, wholeNumbers: unit.wholeNumbers },
+      unitCost: Math.round(body.unitCost * 100) / 100,
+    };
+    db.stockItems.push(item);
+    return created(item, `/stock-items/${item.id}`);
+  });
 
   router.get("/locations", ({ db }) => db.locations);
 
@@ -204,10 +246,7 @@ export function registerInventoryRoutes(router: Router) {
     return [...db.stockMovements].sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
   });
 
-  router.get("/purchasing/settings", ({ db, now }): PurchasingSettings => ({
-    ...db.purchasing,
-    nextPaymentRun: nextPaymentRun(lagosDay(now)),
-  }));
+  router.get("/purchasing/settings", ({ db }) => db.purchasing);
 
   // Waiting ones first, soonest needed first; then the decided ones, newest first.
   router.get("/material-requests", ({ db }) => {
@@ -218,6 +257,48 @@ export function registerInventoryRoutes(router: Router) {
       .filter((request) => request.status !== "pending")
       .sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? ""));
     return [...pending, ...decided];
+  });
+
+  /*
+   * Stock asked for for a site, waiting for the project manager. The server
+   * numbers it after the last one (MR-0413).
+   */
+  router.post("/material-requests", ({ db, body, now }) => {
+    if (!isRecord(body)) invalid("Send the request as a JSON object.");
+    const project =
+      db.projects.find((entry) => entry.id === body.projectId && entry.status !== "completed") ??
+      invalid("Choose a site.");
+    const item =
+      db.stockItems.find((entry) => entry.id === body.itemId) ?? invalid("Choose an item.");
+    const quantity = readQuantity(body.quantity, `${item.unit.symbol} of ${item.name}`);
+    if (item.unit.wholeNumbers && !Number.isInteger(quantity)) {
+      invalid(`${item.name} comes in whole ${item.unit.symbol}.`);
+    }
+    if (!isISODate(body.neededBy) || body.neededBy < lagosDay(now)) {
+      invalid("It's needed today or later.");
+    }
+    const last = Math.max(
+      0,
+      ...db.materialRequests.map((request) => Number(request.code.slice(3))),
+    );
+    const number = String(last + 1).padStart(4, "0");
+    const request: MaterialRequest = {
+      id: `mr_${number}`,
+      code: `MR-${number}`,
+      item: { id: item.id, name: item.name, unit: item.unit },
+      quantity,
+      note: optionalText(body.note, "The note", 200),
+      project: { id: project.id, name: project.name },
+      requestedBy: me(db),
+      requestedAt: now.toISOString(),
+      neededBy: body.neededBy,
+      status: "pending",
+      decidedBy: null,
+      decidedAt: null,
+      transfer: null,
+    };
+    db.materialRequests.push(request);
+    return created(request, `/material-requests/${request.id}`);
   });
 
   router.post("/material-requests/:id/approve", ({ db, params, now }) =>
@@ -270,11 +351,11 @@ export function registerInventoryRoutes(router: Router) {
     const to =
       db.locations.find((entry) => entry.id === body.toId) ?? invalid("Choose where it goes.");
     if (from.id === to.id) invalid("It has to go to a different store.");
-    const quantity = readQuantity(body.quantity, `${item.unit} of ${item.name} to send`);
+    const quantity = readQuantity(body.quantity, `${item.unit.symbol} of ${item.name} to send`);
     const available = onHand(db, item.id, from.id);
     if (quantity > available) {
       invalid(
-        `${from.name} has ${available} ${item.unit} of ${item.name}, so it can't send ${quantity}.`,
+        `${from.name} has ${available} ${item.unit.symbol} of ${item.name}, so it can't send ${quantity}.`,
       );
     }
 
@@ -365,11 +446,13 @@ export function registerInventoryRoutes(router: Router) {
         invalid("Only items on the order can be received against it.");
       const quantity = readQuantity(
         entry.quantity,
-        `${line.item.unit} of ${line.item.name} arrived`,
+        `${line.item.unit.symbol} of ${line.item.name} arrived`,
       );
       const outstanding = hundredths(line.quantity - line.received);
       if (quantity > outstanding) {
-        invalid(`Only ${outstanding} ${line.item.unit} of ${line.item.name} is still to come.`);
+        invalid(
+          `Only ${outstanding} ${line.item.unit.symbol} of ${line.item.name} is still to come.`,
+        );
       }
       return { line, quantity };
     });

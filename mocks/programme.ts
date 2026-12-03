@@ -1,15 +1,14 @@
-import type { BudgetLine, PhaseStatus, ProjectPhase } from "@/lib/api/types";
+import type { BudgetLine } from "@/lib/api/types";
 import type { ProjectRecord } from "./seed";
-import { dayDiff, shiftDay } from "./time";
 
 /*
- * A plausible programme and budget for any project, so every project's page
- * has something on it. Lekki Palms doesn't use this: its figures come straight
- * from the design board. The real backend stores what the site team enters
- * and generates nothing.
+ * A plausible budget for any project, so every project's page has something
+ * on it. Lekki Palms doesn't use this: its figures come straight from the
+ * design board. The real backend stores what the company enters and
+ * generates nothing.
  */
 
-/** A phase as a share of the programme: it runs from `from` to `to` (0–1). */
+/** A phase of the works as a share of the programme: it runs from `from` to `to` (0–1). */
 interface PhaseShape {
   name: string;
   from: number;
@@ -82,53 +81,19 @@ const FIT_OUT: Template = {
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
-/** How far through the works the project is, as the programme measures it. */
-const worksDone = (project: ProjectRecord) =>
-  project.status === "planning" ? 0 : project.progress;
-
-export function generatePhases(project: ProjectRecord): ProjectPhase[] {
-  const { phases } = project.type === "fit_out" ? FIT_OUT : BUILD;
-  const length = dayDiff(project.startDate, project.targetDate);
-  const done = worksDone(project);
-
-  const generated = phases.map((phase, index): ProjectPhase => {
-    const progress = Math.round(clamp01((done - phase.from) / (phase.to - phase.from)) * 100) / 100;
-    let status: PhaseStatus = "on_track";
-    if (progress >= 1) status = "done";
-    else if (progress === 0) status = "not_started";
-    // Delayed, or on hold: whatever is under way has stalled.
-    else if (project.health !== "on_track" && project.health !== "at_risk") status = "slipping";
-    return {
-      id: `${project.id}_ph${index + 1}`,
-      name: phase.name,
-      plannedStart: shiftDay(project.startDate, Math.round(phase.from * length)),
-      plannedFinish: shiftDay(project.startDate, Math.round(phase.to * length)),
-      progress,
-      status,
-    };
-  });
-
-  // At risk: the phase furthest behind is the one slipping.
-  if (project.health === "at_risk") {
-    const underway = generated.filter((phase) => phase.status === "on_track" && phase.progress > 0);
-    const furthestBehind = underway.sort((a, b) => a.progress - b.progress)[0];
-    if (furthestBehind) furthestBehind.status = "slipping";
-  }
-  return generated;
-}
-
 /**
  * Splits the project's budget across cost codes, and its cost to date across
- * them in step with each phase's progress. Commitments run ahead of spending,
+ * them in step with how far each phase has got. Commitments run ahead of spending,
  * because orders and subcontracts are let before the work is done.
  */
-export function generateBudget(project: ProjectRecord, phases: ProjectPhase[]): BudgetLine[] {
-  const { costs } = project.type === "fit_out" ? FIT_OUT : BUILD;
-  const done = worksDone(project);
+export function generateBudget(project: ProjectRecord, done: number): BudgetLine[] {
+  const { costs, phases } = project.type === "fit_out" ? FIT_OUT : BUILD;
+  // How far each phase has got, if the works ran to the programme's shape.
   const progressOf = (follows: string | null) => {
     if (follows === null) return 0;
     if (follows === "programme") return done;
-    return phases.find((phase) => phase.name === follows)?.progress ?? 0;
+    const phase = phases.find((entry) => entry.name === follows);
+    return phase ? clamp01((done - phase.from) / (phase.to - phase.from)) : 0;
   };
 
   const budgets = costs.map((cost) => Math.round(project.budget * cost.share));

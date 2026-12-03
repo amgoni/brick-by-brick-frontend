@@ -1,4 +1,11 @@
-import { queryOptions, useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import {
+  infiniteQueryOptions,
+  queryOptions,
+  useMutation,
+  useQueryClient,
+  useSuspenseInfiniteQuery,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import {
   addSubcontractor,
   createProject,
@@ -7,16 +14,16 @@ import {
   getProject,
   getProjectBudget,
   getProjectTeam,
-  listMilestones,
+  listProgressStages,
+  listProgressUpdates,
   listProjectIssues,
-  listProjectPhases,
   listProjects,
   listSiteReports,
   listVariationOrders,
   logIssue,
   resolveIssue,
+  updateProgress,
   updateSiteDetails,
-  type ListMilestonesParams,
   type ListProjectsParams,
   type ListSiteReportsParams,
   type ListVariationOrdersParams,
@@ -24,6 +31,7 @@ import {
 import type {
   Decision,
   IssueInput,
+  ProgressInput,
   ProjectIssue,
   SiteDetailsInput,
   SubcontractorInput,
@@ -53,10 +61,17 @@ export const projectQueries = {
       queryKey: [...projectQueries.all(), "detail", id],
       queryFn: ({ signal }) => getProject(id, { signal }),
     }),
-  phases: (id: string) =>
+  progress: (id: string) =>
     queryOptions({
-      queryKey: [...projectQueries.detail(id).queryKey, "phases"],
-      queryFn: ({ signal }) => listProjectPhases(id, { signal }),
+      queryKey: [...projectQueries.detail(id).queryKey, "progress"],
+      queryFn: ({ signal }) => listProgressUpdates(id, { signal }),
+    }),
+  /** The same for every project, and they rarely change. */
+  stages: () =>
+    queryOptions({
+      queryKey: [...projectQueries.all(), "stages"],
+      queryFn: ({ signal }) => listProgressStages({ signal }),
+      staleTime: 60 * 60_000,
     }),
   issues: (id: string) =>
     queryOptions({
@@ -73,15 +88,22 @@ export const projectQueries = {
       queryKey: [...projectQueries.detail(id).queryKey, "team"],
       queryFn: ({ signal }) => getProjectTeam(id, { signal }),
     }),
-  milestones: (params: ListMilestonesParams = {}) =>
+  /** Every site report list, whatever its filter. */
+  siteReportLists: () => [...projectQueries.all(), "site-reports"] as const,
+  /** The latest few, across projects or for one: the dashboard's. */
+  latestSiteReports: (params: Pick<ListSiteReportsParams, "projectId" | "limit"> = {}) =>
     queryOptions({
-      queryKey: [...projectQueries.all(), "milestones", params],
-      queryFn: ({ signal }) => listMilestones(params, { signal }),
-    }),
-  siteReports: (params: ListSiteReportsParams = {}) =>
-    queryOptions({
-      queryKey: [...projectQueries.all(), "site-reports", params],
+      queryKey: [...projectQueries.siteReportLists(), "latest", params],
       queryFn: ({ signal }) => listSiteReports(params, { signal }),
+    }),
+  /** A project's reports, a page at a time, newest first. */
+  siteReports: (projectId: string) =>
+    infiniteQueryOptions({
+      queryKey: [...projectQueries.siteReportLists(), "history", projectId],
+      queryFn: ({ pageParam, signal }) =>
+        listSiteReports({ projectId, cursor: pageParam ?? undefined }, { signal }),
+      initialPageParam: null as string | null,
+      getNextPageParam: (page) => page.nextCursor,
     }),
   /** Every variation-order list, whatever its filter. */
   variationOrderLists: () => [...projectQueries.all(), "variation-orders"] as const,
@@ -97,7 +119,9 @@ export const useProjects = (params?: ListProjectsParams) =>
 
 export const useProject = (id: string) => useSuspenseQuery(projectQueries.detail(id));
 
-export const useProjectPhases = (id: string) => useSuspenseQuery(projectQueries.phases(id));
+export const useProgressUpdates = (id: string) => useSuspenseQuery(projectQueries.progress(id));
+
+export const useProgressStages = () => useSuspenseQuery(projectQueries.stages());
 
 export const useProjectIssues = (id: string) => useSuspenseQuery(projectQueries.issues(id));
 
@@ -105,11 +129,11 @@ export const useProjectBudget = (id: string) => useSuspenseQuery(projectQueries.
 
 export const useProjectTeam = (id: string) => useSuspenseQuery(projectQueries.team(id));
 
-export const useMilestones = (params?: ListMilestonesParams) =>
-  useSuspenseQuery(projectQueries.milestones(params));
+export const useLatestSiteReports = (params?: Pick<ListSiteReportsParams, "projectId" | "limit">) =>
+  useSuspenseQuery(projectQueries.latestSiteReports(params));
 
-export const useSiteReports = (params?: ListSiteReportsParams) =>
-  useSuspenseQuery(projectQueries.siteReports(params));
+export const useSiteReports = (projectId: string) =>
+  useSuspenseInfiniteQuery(projectQueries.siteReports(projectId));
 
 export const useVariationOrders = (params?: ListVariationOrdersParams) =>
   useSuspenseQuery(projectQueries.variationOrders(params));
@@ -209,12 +233,36 @@ export function useAddSubcontractor(id: string) {
   });
 }
 
-/** File the day's report: the project's reports, the dashboard's latest, refetch. */
-export function useFileSiteReport() {
+/**
+ * Post a report from site. Every list of reports refetches, and so does the
+ * project (its last report) and the dashboard (a quiet site may not be any more).
+ */
+export function usePostSiteReport() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: fileSiteReport,
-    // A report from the field can move phases on and log an incident as an issue: refetch the project.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: projectQueries.all() }),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: projectQueries.all() }),
+        queryClient.invalidateQueries({ queryKey: dashboardQueries.all() }),
+        queryClient.invalidateQueries({ queryKey: ["documents"] }),
+      ]),
+  });
+}
+
+/**
+ * Move a site on a stage. Its project (stage, progress, health, maybe its
+ * status), the lists and the dashboard all follow from it, so they refetch.
+ */
+export function useUpdateProgress(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ProgressInput) => updateProgress(id, input),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: projectQueries.all() }),
+        queryClient.invalidateQueries({ queryKey: dashboardQueries.all() }),
+        queryClient.invalidateQueries({ queryKey: ["documents"] }),
+      ]),
   });
 }

@@ -5,7 +5,6 @@ import type {
   ProjectInput,
   ProjectType,
   SiteDetailsInput,
-  SiteReportInput,
   SubcontractorInput,
 } from "@/lib/api/types";
 import { parseNumber } from "@/lib/utils";
@@ -235,46 +234,5 @@ export function toSubcontractorInput(draft: SubcontractorDraft): SubcontractorIn
     supplierId: draft.supplierId,
     trade: draft.trade.trim(),
     contractValue: parseNumber(draft.contractValue) ?? 0,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// A daily site report
-// ---------------------------------------------------------------------------
-
-/** How the site describes the weather: the field app offers the same. */
-export const WEATHER = ["Clear", "Cloudy", "Light rain", "Heavy rain", "Harmattan haze"] as const;
-
-export interface ReportDraft {
-  title: string;
-  crewOnSite: string;
-  weather: string;
-  hoursLost: string;
-  summary: string;
-}
-
-export type ReportErrors = Errors<ReportDraft>;
-
-export function validateReport(draft: ReportDraft): ReportErrors {
-  const errors: ReportErrors = {};
-  if (!draft.title.trim()) errors.title = "Say what the day was about.";
-  const crew = parseNumber(draft.crewOnSite);
-  if (crew === null) errors.crewOnSite = "Enter how many were on site.";
-  if (!draft.weather) errors.weather = "Choose the weather.";
-  const lost = parseNumber(draft.hoursLost);
-  if (lost === null) errors.hoursLost = "Enter the hours lost, 0 if none.";
-  else if (lost > 24) errors.hoursLost = "A day has 24 hours.";
-  if (!draft.summary.trim()) errors.summary = "Write what happened.";
-  return errors;
-}
-
-export function toReportInput(projectId: string, draft: ReportDraft): SiteReportInput {
-  return {
-    projectId,
-    title: draft.title.trim(),
-    crewOnSite: parseNumber(draft.crewOnSite) ?? 0,
-    weather: draft.weather,
-    hoursLost: parseNumber(draft.hoursLost) ?? 0,
-    summary: draft.summary.trim(),
   };
 }

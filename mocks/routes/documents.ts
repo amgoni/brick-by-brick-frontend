@@ -1,35 +1,37 @@
-import type { DocumentDetail, DocumentFile, DocumentFolder, Ref } from "@/lib/api/types";
+import type { DocumentOwnerCount, Note, RecordType, Upload } from "@/lib/api/types";
+import {
+  ACCEPTED_TYPES,
+  attachmentsOf,
+  dropStaleUploads,
+  fileUploads,
+  findRecord,
+  MAX_FILE_BYTES,
+  placeholderImage,
+  readUploadIds,
+  RECORD_TYPES,
+  toDocument,
+} from "../files";
 import { me } from "../purchasing";
-import { created, HttpError, invalid, isRecord, requiredText, type Router } from "../router";
-import type { Db, DocumentRecord, FolderRecord } from "../seed";
+import { created, HttpError, invalid, isRecord, optionalText, type Router } from "../router";
+import type { Db, DocumentRecord, NoteRecord } from "../seed";
 
 /*
- * Documents: folders by project (and the company's), files in them, their
- * versions and their approval. Files travel as base64 in this stand-in; the
- * real API will store them in object storage and hand out signed URLs.
+ * Files, documents and notes.
+ *
+ * A file is uploaded on its own first (POST /uploads) and then attached to
+ * whatever it goes with: a note, a site report, a progress update, or
+ * Documents directly. Whatever it's attached to, it becomes a document filed
+ * under the same record. Files travel as base64 in this stand-in; the real
+ * API will hand out an upload URL to object storage instead.
  */
 
-/** Ten megabytes, decoded. */
-const MAX_BYTES = 10_000_000;
-
-const CONTENT_TYPES: Record<string, string> = {
-  PDF: "application/pdf",
-  DOCX: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  XLSX: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  DWG: "application/acad",
-  ZIP: "application/zip",
-  PNG: "image/png",
-  JPG: "image/jpeg",
-  JPEG: "image/jpeg",
-  CSV: "text/csv",
-  TXT: "text/plain",
+const OWNER_ORDER: Record<DocumentOwnerCount["owner"]["type"], number> = {
+  company: 0,
+  project: 1,
+  supplier: 2,
+  client: 3,
+  staff: 4,
 };
-
-function findFolder(db: Db, id: unknown): FolderRecord {
-  const folder = db.folders.find((entry) => entry.id === id);
-  if (!folder) throw new HttpError(404, "not_found", "There's no folder with that id.");
-  return folder;
-}
 
 function findDocument(db: Db, id: string | undefined): DocumentRecord {
   const document = db.documents.find((entry) => entry.id === id);
@@ -37,270 +39,178 @@ function findDocument(db: Db, id: string | undefined): DocumentRecord {
   return document;
 }
 
-/** The folder and every folder under it. */
-function within(db: Db, folderId: string): Set<string> {
-  const ids = new Set([folderId]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const folder of db.folders) {
-      if (folder.parentId && ids.has(folder.parentId) && !ids.has(folder.id)) {
-        ids.add(folder.id);
-        grew = true;
-      }
-    }
-  }
-  return ids;
-}
+const sameOwner = (owner: DocumentRecord["owner"], type: string, id: string | null) =>
+  owner.type === type && (owner.type === "company" || owner.id === id);
 
-function toFolder(db: Db, folder: FolderRecord): DocumentFolder {
-  const project = db.projects.find((entry) => entry.id === folder.projectId);
-  const ids = within(db, folder.id);
-  return {
-    id: folder.id,
-    name: folder.name,
-    parentId: folder.parentId,
-    scope: folder.scope,
-    project: project ? { id: project.id, name: project.name } : null,
-    count: db.documents.filter((document) => ids.has(document.folderId)).length,
-  };
-}
-
-function toFile(document: DocumentRecord): DocumentFile {
-  const current = document.versions[0]!;
-  return {
-    id: document.id,
-    folderId: document.folderId,
-    code: document.code,
-    name: document.name,
-    type: document.type,
-    revision: current.revision,
-    status: document.status,
-    size: current.size,
-    uploadedAt: current.uploadedAt,
-    uploadedBy: current.uploadedBy,
-  };
-}
-
-function toDetail(db: Db, document: DocumentRecord): DocumentDetail {
-  const folder = db.folders.find((entry) => entry.id === document.folderId)!;
-  const project = db.projects.find((entry) => entry.id === folder.projectId);
-  return {
-    ...toFile(document),
-    folder: { id: folder.id, name: folder.name },
-    project: project ? { id: project.id, name: project.name } : null,
-    access: project ? `${project.name} team, Directors` : "Everyone in the company",
-    review: document.review,
-    versions: document.versions.map((version, index) => ({
-      revision: version.revision,
-      uploadedAt: version.uploadedAt,
-      uploadedBy: version.uploadedBy,
-      size: version.size,
-      current: index === 0,
-    })),
-  };
-}
-
-/** Rev D → Rev E, v4 → v5, Draft 2 → Draft 3; anything else starts again at v2. */
-export function nextRevision(revision: string | null): string {
-  const letter = revision?.match(/^Rev ([A-Y])$/)?.[1];
-  if (letter) return `Rev ${String.fromCharCode(letter.charCodeAt(0) + 1)}`;
-  const numbered = revision?.match(/^(v|Draft )(\d+)$/);
-  if (numbered) return `${numbered[1]}${Number(numbered[2]) + 1}`;
-  return "v2";
-}
-
-/** Reads a file sent as base64: its type from its name, and its size once decoded. */
-function readFile(body: Record<string, unknown>) {
-  const fileName = requiredText(body.fileName, "the file", 200);
-  const type = fileName.includes(".") ? fileName.split(".").pop()!.toUpperCase() : "FILE";
-  if (typeof body.content !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.content)) {
-    invalid("Send the file's content as base64.");
-  }
-  const size =
-    Math.floor((body.content.length * 3) / 4) - (body.content.match(/=+$/)?.[0].length ?? 0);
-  if (size === 0) invalid("That file is empty.");
-  if (size > MAX_BYTES) invalid("Upload files up to 10 MB here; bigger ones wait on file storage.");
-  return { type, size, content: body.content };
-}
-
-function readReviewer(db: Db, id: unknown): Ref | null {
-  if (id === undefined) return null;
-  const person = db.people.find((entry) => entry.id === id) ?? invalid("Choose who reviews it.");
-  return { id: person.id, name: person.name };
-}
-
-/** Adds a version on top, and sends it for review or files it for reference. */
-function addVersion(
-  db: Db,
-  document: DocumentRecord,
-  file: ReturnType<typeof readFile>,
-  reviewer: Ref | null,
-  now: Date,
-) {
-  document.versions.unshift({
-    revision: nextRevision(document.versions[0]?.revision ?? null),
-    uploadedAt: now.toISOString(),
-    uploadedBy: me(db).name,
-    size: file.size,
-    content: file.content,
-  });
-  document.type = file.type;
-  document.status = reviewer ? "in_review" : "reference";
-  document.review = reviewer && { reviewer, decidedAt: null, note: null };
+function toNote(db: Db, note: NoteRecord): Note {
+  return { ...note, attachments: attachmentsOf(db, "note", note.id) };
 }
 
 export function registerDocumentRoutes(router: Router) {
-  router.get("/folders", ({ db }) => db.folders.map((folder) => toFolder(db, folder)));
-
-  router.post("/folders", ({ db, body }) => {
-    if (!isRecord(body)) invalid("Send the folder as a JSON object.");
-    const name = requiredText(body.name, "the folder's name", 60);
-    const parent = body.parentId === undefined ? null : findFolder(db, body.parentId);
-    const taken = db.folders.find(
-      (entry) =>
-        entry.parentId === (parent?.id ?? null) && entry.name.toLowerCase() === name.toLowerCase(),
-    );
-    if (taken)
-      throw new HttpError(
-        409,
-        "already_exists",
-        `There's already a folder called ${taken.name} there.`,
+  /*
+   * One file, as base64. It waits here until something attaches it; one
+   * that's never attached is dropped after a day.
+   */
+  router.post("/uploads", ({ db, body, now }) => {
+    if (!isRecord(body)) invalid("Send the file as a JSON object.");
+    dropStaleUploads(db, now);
+    const name = typeof body.fileName === "string" ? body.fileName.trim() : "";
+    if (!name) invalid("Send the file's name.");
+    if (name.length > 160) invalid("Keep the file's name to 160 characters.");
+    const contentType = typeof body.contentType === "string" ? body.contentType : "";
+    if (!ACCEPTED_TYPES.has(contentType)) {
+      invalid(
+        `${name} isn't a kind of file that can be uploaded: photos, PDFs, office documents, drawings and zips can.`,
       );
-    db.sequences.folder += 1;
-    const folder: FolderRecord = {
-      id: `fld_${db.sequences.folder}`,
-      name,
-      parentId: parent?.id ?? null,
-      scope: parent?.scope ?? "company",
-      projectId: parent?.projectId ?? null,
-    };
-    db.folders.push(folder);
-    return created(toFolder(db, folder), `/folders/${folder.id}`);
+    }
+    if (typeof body.content !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.content)) {
+      invalid("Send the file's content as base64.");
+    }
+    const size = Buffer.from(body.content, "base64").length;
+    if (size === 0) invalid(`${name} is empty.`);
+    if (size > MAX_FILE_BYTES) {
+      throw new HttpError(413, "too_large", `${name} is over 10 MB. Send a smaller copy.`);
+    }
+    db.sequences.upload += 1;
+    const upload: Upload = { id: `upl_${db.sequences.upload}`, name, contentType, size };
+    db.uploads.push({ ...upload, content: body.content, uploadedAt: now.toISOString() });
+    return created(upload, `/uploads/${upload.id}`);
   });
 
-  // A folder's documents and its subfolders', by code: a project's folder shows everything filed for it.
-  router.get("/documents", ({ db, query }) => {
-    const folder = findFolder(db, query.get("folderId"));
-    const ids = within(db, folder.id);
-    return db.documents
-      .filter((document) => ids.has(document.folderId))
-      .sort((a, b) => a.code.localeCompare(b.code))
-      .map(toFile);
+  // Everything that has documents, and how many: the company's first, then by record.
+  router.get("/documents/owners", ({ db }): DocumentOwnerCount[] => {
+    const counts = new Map<string, DocumentOwnerCount>();
+    for (const record of db.documents) {
+      const key =
+        record.owner.type === "company" ? "company" : `${record.owner.type}:${record.owner.id}`;
+      const entry = counts.get(key);
+      if (entry) entry.count += 1;
+      else counts.set(key, { owner: toDocument(db, record).owner, count: 1 });
+    }
+    const name = (entry: DocumentOwnerCount) => ("name" in entry.owner ? entry.owner.name : "");
+    return [...counts.values()].sort(
+      (a, b) =>
+        OWNER_ORDER[a.owner.type] - OWNER_ORDER[b.owner.type] || name(a).localeCompare(name(b)),
+    );
   });
-
-  router.get("/documents/:id", ({ db, params }) => toDetail(db, findDocument(db, params.id)));
 
   /*
-   * The current version's file. The seeded documents have no content, so
-   * they come back as a short text stand-in.
+   * Newest first. Filtered by what they're filed under (ownerType, and
+   * ownerId unless it's the company's) and by a search on the name.
+   */
+  router.get("/documents", ({ db, query }) => {
+    const type = query.get("ownerType");
+    const id = query.get("ownerId");
+    if (type && type !== "company" && !RECORD_TYPES.includes(type as RecordType)) {
+      invalid("ownerType must be company, project, supplier, client or staff.");
+    }
+    const search = query.get("q")?.trim().toLowerCase();
+    return db.documents
+      .filter((record) => !type || sameOwner(record.owner, type, id))
+      .filter((record) => !search || record.name.toLowerCase().includes(search))
+      .sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt))
+      .map((record) => toDocument(db, record));
+  });
+
+  // Files uploaded straight to Documents, under the company or a record.
+  router.post("/documents", ({ db, body, now }) => {
+    if (!isRecord(body) || !isRecord(body.owner)) invalid("Say what the files are for.");
+    const owner: DocumentRecord["owner"] =
+      body.owner.type === "company"
+        ? { type: "company" }
+        : (({ type, id }) => ({ type, id }))(findRecord(db, body.owner.type, body.owner.id));
+    const ids = readUploadIds(db, body.uploadIds);
+    if (ids.length === 0) invalid("Choose at least one file.");
+    const filed = fileUploads(db, ids, owner, { kind: "upload" }, now);
+    return created(
+      filed.map((record) => toDocument(db, record)),
+      `/documents?ownerType=${owner.type}${owner.type === "company" ? "" : `&ownerId=${owner.id}`}`,
+    );
+  });
+
+  /*
+   * The file itself. Seeded documents have no content, so a photo comes back
+   * as a stand-in picture and anything else as a short text file.
    */
   router.get("/documents/:id/file", ({ db, params }) => {
     const document = findDocument(db, params.id);
-    const current = document.versions[0]!;
-    const base = `${document.code}${current.revision ? `-${current.revision.replace(/\s+/g, "")}` : ""}`;
-    if (current.content === null) {
+    const disposition = `inline; filename*=UTF-8''${encodeURIComponent(document.name)}`;
+    if (document.content === null) {
+      if (document.contentType.startsWith("image/")) {
+        return new Response(placeholderImage(document.name), {
+          headers: { "Content-Type": "image/svg+xml", "Cache-Control": "private, max-age=3600" },
+        });
+      }
       return new Response(
-        `${document.code} ${current.revision ?? ""}: ${document.name}\r\n\r\nThis is a stand-in: the demo data has no real files. Uploaded ones download as they were sent.\r\n`,
+        `${document.name}\r\n\r\nThis is a stand-in: the demo data has no real files. Uploaded ones come back as they were sent.\r\n`,
         {
           headers: {
             "Content-Type": "text/plain; charset=utf-8",
-            "Content-Disposition": `attachment; filename="${base}.txt"`,
+            "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(`${document.name}.txt`)}`,
           },
         },
       );
     }
-    return new Response(Buffer.from(current.content, "base64"), {
+    return new Response(Buffer.from(document.content, "base64"), {
       headers: {
-        "Content-Type": CONTENT_TYPES[document.type] ?? "application/octet-stream",
-        "Content-Disposition": `attachment; filename="${base}.${document.type.toLowerCase()}"`,
+        "Content-Type": document.contentType,
+        "Content-Disposition": disposition,
+        "Cache-Control": "private, max-age=3600",
       },
     });
   });
 
-  /*
-   * An upload. With a code that's already in the folder it's a new revision
-   * of that document (the server works out the next one); otherwise a new
-   * document, given a code if it hasn't one.
-   */
-  router.post("/documents", ({ db, body, now }) => {
-    if (!isRecord(body)) invalid("Send the upload as a JSON object.");
-    const folder = findFolder(db, body.folderId);
-    const name = requiredText(body.name, "the document's name", 120);
-    const file = readFile(body);
-    const reviewer = readReviewer(db, body.reviewerId);
-    let code: string | null = null;
-    if (body.code !== undefined) {
-      code = requiredText(body.code, "the code", 30).toUpperCase();
-      if (!/^[A-Z0-9][A-Z0-9-]{1,29}$/.test(code))
-        invalid("Use letters, numbers and dashes in the code, like LPR-ARC-101.");
-    }
+  // Gone from Documents, and from the note or report it came with.
+  router.delete("/documents/:id", ({ db, params, now }) => {
+    const document = findDocument(db, params.id);
+    db.documents = db.documents.filter((entry) => entry !== document);
+    db.sequences.audit += 1;
+    db.audit.push({
+      id: `aud_${String(db.sequences.audit).padStart(4, "0")}`,
+      at: now.toISOString(),
+      actor: db.currentUser.name,
+      action: `deleted the document ${document.name}`,
+      detail: null,
+      kind: "record",
+    });
+  });
 
-    const existing =
-      code && db.documents.find((entry) => entry.folderId === folder.id && entry.code === code);
-    if (existing) {
-      addVersion(db, existing, file, reviewer, now);
-      return toDetail(db, existing);
-    }
+  // A record's notes, newest first.
+  router.get("/notes", ({ db, query }) => {
+    const record = findRecord(db, query.get("recordType"), query.get("recordId"));
+    return db.notes
+      .filter((note) => note.record.type === record.type && note.record.id === record.id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((note) => toNote(db, note));
+  });
 
-    db.sequences.document += 1;
-    const project = db.projects.find((entry) => entry.id === folder.projectId);
-    const document: DocumentRecord = {
-      id: `doc_${db.sequences.document}`,
-      folderId: folder.id,
-      code:
-        code ?? `${project?.code ?? "BBB"}-DOC-${String(db.sequences.document).padStart(3, "0")}`,
-      name,
-      type: file.type,
-      status: reviewer ? "in_review" : "reference",
-      review: reviewer && { reviewer, decidedAt: null, note: null },
-      versions: [
-        {
-          revision: null,
-          uploadedAt: now.toISOString(),
-          uploadedBy: me(db).name,
-          size: file.size,
-          content: file.content,
-        },
-      ],
+  // A note needs words, a file or both. Its files are filed under the same record.
+  router.post("/notes", ({ db, body, now }) => {
+    if (!isRecord(body)) invalid("Send the note as a JSON object.");
+    const record = findRecord(db, body.recordType, body.recordId);
+    const text = optionalText(body.body, "The note", 2000) ?? "";
+    const ids = readUploadIds(db, body.uploadIds);
+    if (!text && ids.length === 0) invalid("Write something or attach a file.");
+    db.sequences.note += 1;
+    const note: NoteRecord = {
+      id: `note_${String(db.sequences.note).padStart(3, "0")}`,
+      record: { type: record.type, id: record.id },
+      body: text,
+      author: me(db),
+      createdAt: now.toISOString(),
     };
-    db.documents.push(document);
-    return created(toDetail(db, document), `/documents/${document.id}`);
+    db.notes.push(note);
+    fileUploads(db, ids, note.record, { kind: "note", id: note.id }, now);
+    return created(toNote(db, note), `/notes/${note.id}`);
   });
 
-  router.post("/documents/:id/revisions", ({ db, params, body, now }) => {
-    const document = findDocument(db, params.id);
-    if (!isRecord(body)) invalid("Send the revision as a JSON object.");
-    addVersion(db, document, readFile(body), readReviewer(db, body.reviewerId), now);
-    return toDetail(db, document);
-  });
-
-  /*
-   * Approving or asking for changes: a decision on a document in review
-   * (409 otherwise). An approved drawing is issued to site.
-   */
-  router.post("/documents/:id/approve", ({ db, params, now }) => {
-    const document = findDocument(db, params.id);
-    if (document.status !== "in_review" || !document.review) {
-      throw new HttpError(409, "not_in_review", `${document.code} isn't waiting for approval.`);
+  // Only whoever wrote a note can delete it. Its files stay in Documents.
+  router.delete("/notes/:id", ({ db, params }) => {
+    const note = db.notes.find((entry) => entry.id === params.id);
+    if (!note) throw new HttpError(404, "not_found", "There's no note with that id.");
+    if (note.author.id !== db.currentUser.id) {
+      throw new HttpError(403, "not_yours", "Only the person who wrote a note can delete it.");
     }
-    document.status = "approved";
-    document.review = { ...document.review, decidedAt: now.toISOString(), note: null };
-    return toDetail(db, document);
-  });
-
-  router.post("/documents/:id/request-changes", ({ db, params, body, now }) => {
-    const document = findDocument(db, params.id);
-    if (document.status !== "in_review" || !document.review) {
-      throw new HttpError(409, "not_in_review", `${document.code} isn't waiting for approval.`);
-    }
-    if (!isRecord(body)) invalid("Send the changes as a JSON object.");
-    document.status = "changes_requested";
-    document.review = {
-      ...document.review,
-      decidedAt: now.toISOString(),
-      note: requiredText(body.note, "what needs changing", 300),
-    };
-    return toDetail(db, document);
+    db.notes = db.notes.filter((entry) => entry !== note);
   });
 }

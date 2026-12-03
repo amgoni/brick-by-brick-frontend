@@ -1,23 +1,20 @@
 "use client";
 
-import { CalendarRange, Check, CircleCheck, Package, Warehouse } from "lucide-react";
+import { Check, CircleCheck, Package, Warehouse } from "lucide-react";
 import Link from "next/link";
 import { QueryBoundary } from "@/components/data/query-boundary";
 import { EditSiteDetails, LogIssue } from "@/components/projects/project-forms";
-import { byUrgency, StockStateBadge } from "@/components/inventory/inventory-status";
+import {
+  byUrgency,
+  formatQuantity,
+  StockStateBadge,
+} from "@/components/inventory/inventory-status";
+import { ProgressCard } from "@/components/projects/project-progress";
 import { useProjectId } from "@/components/projects/project-link";
-import { ISSUE_SEVERITY, PHASE_STATUS } from "@/components/projects/project-status";
-import { ProjectTabButton } from "@/components/projects/project-tabs";
+import { ISSUE_SEVERITY } from "@/components/projects/project-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DescriptionItem, DescriptionList } from "@/components/ui/description-list";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
@@ -27,25 +24,19 @@ import {
   ListItemDescription,
   ListItemTitle,
 } from "@/components/ui/list";
-import { Progress } from "@/components/ui/progress";
 import { ListSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
-import { formatNumber, formatPercent, formatRelativeDay } from "@/lib/format";
-import {
-  useProject,
-  useProjectIssues,
-  useProjectPhases,
-  useResolveIssue,
-} from "@/lib/queries/projects";
+import { formatRelativeDay } from "@/lib/format";
+import { useProject, useProjectIssues, useResolveIssue } from "@/lib/queries/projects";
 import { useStockLevels } from "@/lib/queries/inventory";
 import { capitalize } from "@/lib/utils";
 
-/** A project's first tab: how each phase is going, what's wrong, what's on site. */
+/** A project's first tab: where the site is and how it got there, what's wrong, what's on site. */
 export function ProjectOverview() {
   return (
     <div className="flex flex-wrap items-start gap-4">
       <div className="flex min-w-0 flex-[2_1_35rem] flex-col gap-4">
-        <PhasesCard />
+        <ProgressCard />
         <IssuesCard />
       </div>
       <div className="flex min-w-0 flex-[1_1_20rem] flex-col gap-4">
@@ -53,71 +44,6 @@ export function ProjectOverview() {
         <MaterialsCard />
       </div>
     </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Phases
-// ---------------------------------------------------------------------------
-
-function PhasesCard() {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Phases</CardTitle>
-        <CardDescription>Progress through each phase of the works</CardDescription>
-        <CardAction>
-          <ProjectTabButton tab="schedule" size="sm">
-            Open schedule
-          </ProjectTabButton>
-        </CardAction>
-      </CardHeader>
-      <QueryBoundary fallback={<ListSkeleton rows={6} />}>
-        <PhaseList />
-      </QueryBoundary>
-    </Card>
-  );
-}
-
-function PhaseList() {
-  const { data: phases } = useProjectPhases(useProjectId());
-
-  if (phases.length === 0) {
-    return (
-      <EmptyState
-        icon={<CalendarRange />}
-        title="No programme yet"
-        description="Phases show here once the programme is set up."
-        className="py-8"
-      />
-    );
-  }
-
-  // Phone: name, percentage and status on one line, the bar under them.
-  // From the breakpoint up, all four side by side.
-  return (
-    <ul>
-      {phases.map((phase) => {
-        const status = PHASE_STATUS[phase.status];
-        return (
-          <li
-            key={phase.id}
-            className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3.5 gap-y-2 border-b border-line px-4.5 py-3 last:border-b-0 md:grid-cols-[minmax(9.5rem,1.3fr)_minmax(7.5rem,2fr)_2.75rem_5.75rem]"
-          >
-            <span className="text-md">{phase.name}</span>
-            <Progress
-              value={Math.round(phase.progress * 100)}
-              aria-label={`${phase.name}: ${formatPercent(phase.progress)} complete`}
-              className="col-span-full row-start-2 md:col-span-1 md:row-start-auto"
-            />
-            <span className="text-right text-sm tabular-nums">{formatPercent(phase.progress)}</span>
-            <Badge tone={status.tone} className="justify-self-end">
-              {status.label}
-            </Badge>
-          </li>
-        );
-      })}
-    </ul>
   );
 }
 
@@ -329,11 +255,11 @@ function StoreStock({ storeId }: { storeId: string }) {
           <ListItemContent>
             <ListItemTitle>{level.item.name}</ListItemTitle>
             <ListItemDescription>
-              Reorder at {formatNumber(level.reorderLevel)} {level.item.unit}
+              Reorder at {formatQuantity(level.reorderLevel, level.item.unit)}
             </ListItemDescription>
           </ListItemContent>
           <span className="shrink-0 text-md font-medium tabular-nums">
-            {formatNumber(level.quantity, { decimals: 1 })} {level.item.unit}
+            {formatQuantity(level.quantity, level.item.unit)}
           </span>
           <StockStateBadge level={level} />
         </ListItem>

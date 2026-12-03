@@ -15,8 +15,8 @@ import { TabNav, TabNavLink } from "@/components/ui/tabs";
 const LABEL = "Project sections";
 
 /**
- * Overview, Schedule, Daily reports, Budget, Team: each a page of its own,
- * so a link can open straight onto a project's budget.
+ * Overview, Reports, Notes, Documents, Budget, Team: each a page of its
+ * own, so a link can open straight onto a project's budget.
  *
  * The links need the project's id and the highlight needs the path, neither
  * of which is known while the page is prerendered, so the prerendered HTML

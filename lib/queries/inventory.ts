@@ -1,6 +1,8 @@
 import { queryOptions, useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import {
   createPurchaseOrder,
+  createMaterialRequest,
+  createStockItem,
   decideMaterialRequest,
   decidePurchaseOrder,
   getPurchasingSettings,
@@ -88,6 +90,36 @@ function replaceIn<T extends { id: string }>(list: T[] | undefined, updated: T) 
  * Approve or reject a material request. Waits for the server, like every
  * decision; the button shows it's busy meanwhile.
  */
+/** Lets the material request form ask whether one is being sent right now. */
+export const REQUEST_MATERIALS = ["inventory", "request-materials"];
+
+/** A new material request: it joins the waiting list, and the approval counts go up. */
+export function useCreateMaterialRequest() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: REQUEST_MATERIALS,
+    mutationFn: createMaterialRequest,
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: inventoryQueries.materialRequests().queryKey }),
+        refreshApprovalCounts(queryClient),
+      ]),
+  });
+}
+
+/** A new catalogue item: the catalogue refetches, and the units' counts with it. */
+export function useCreateStockItem() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: createStockItem,
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: inventoryQueries.items().queryKey }),
+        queryClient.invalidateQueries({ queryKey: ["units"] }),
+      ]),
+  });
+}
+
 export function useDecideMaterialRequest() {
   const queryClient = useQueryClient();
   const listKey = inventoryQueries.materialRequests().queryKey;

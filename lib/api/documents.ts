@@ -1,58 +1,72 @@
-import { API_BASE, apiFetch, type ApiRequest } from "@/lib/api/client";
+import { apiFetch, type ApiRequest } from "@/lib/api/client";
 import type {
-  DocumentDetail,
   DocumentFile,
-  DocumentFolder,
-  FolderInput,
+  DocumentOwnerCount,
+  DocumentsInput,
+  Note,
+  NoteInput,
+  RecordType,
+  Upload,
   UploadInput,
 } from "@/lib/api/types";
 
 type Options = Pick<ApiRequest, "signal">;
 
-const path = (id: string) => `/documents/${encodeURIComponent(id)}`;
-
-/** GET /folders: every folder, each with how many documents are in it and under it. */
-export function listFolders(options?: Options) {
-  return apiFetch<DocumentFolder[]>("/folders", options);
+/** POST /uploads → 201 with the upload, to attach by id. 413 over 10 MB. */
+export function uploadFile(input: UploadInput) {
+  return apiFetch<Upload>("/uploads", { method: "POST", body: input });
 }
 
-/** POST /folders → 201 with the folder. 409 if the name's taken there. */
-export function createFolder(input: FolderInput) {
-  return apiFetch<DocumentFolder>("/folders", { method: "POST", body: input });
+/** What documents are filed under: the company's, or one record's. */
+export type OwnerFilter = { type: "company" } | { type: RecordType; id: string };
+
+export interface ListDocumentsParams {
+  owner?: OwnerFilter;
+  /** Matches anywhere in the name. */
+  q?: string;
 }
 
-/** GET /documents?folderId= : the folder's documents and its subfolders', by code. */
-export function listDocuments(folderId: string, options?: Options) {
-  return apiFetch<DocumentFile[]>("/documents", { ...options, query: { folderId } });
-}
-
-/** GET /documents/:id: with its review and its versions. */
-export function getDocument(id: string, options?: Options) {
-  return apiFetch<DocumentDetail>(path(id), options);
-}
-
-/** GET /documents/:id/file: the current version, as a download. A link, not a fetch. */
-export function documentFileUrl(id: string) {
-  return `${API_BASE}${path(id)}/file`;
-}
-
-/** POST /documents → 201 with a new document, or 200 with a new revision of one (same code). */
-export function uploadDocument(input: UploadInput) {
-  return apiFetch<DocumentDetail>("/documents", { method: "POST", body: input });
-}
-
-/** POST /documents/:id/revisions → the document, its new revision on top. */
-export function uploadRevision(
-  id: string,
-  input: Pick<UploadInput, "fileName" | "content" | "reviewerId">,
-) {
-  return apiFetch<DocumentDetail>(`${path(id)}/revisions`, { method: "POST", body: input });
-}
-
-/** POST /documents/:id/approve, or /request-changes with a note. 409 unless it's in review. */
-export function decideDocument(id: string, decision: "approve" | "request-changes", note?: string) {
-  return apiFetch<DocumentDetail>(`${path(id)}/${decision}`, {
-    method: "POST",
-    ...(decision === "request-changes" && { body: { note } }),
+/** GET /documents?ownerType=&ownerId=&q= : newest first. */
+export function listDocuments({ owner, q }: ListDocumentsParams = {}, options?: Options) {
+  return apiFetch<DocumentFile[]>("/documents", {
+    ...options,
+    query: {
+      ownerType: owner?.type,
+      ownerId: owner && owner.type !== "company" ? owner.id : undefined,
+      q: q || undefined,
+    },
   });
+}
+
+/** GET /documents/owners: everything with documents, and how many. */
+export function listDocumentOwners(options?: Options) {
+  return apiFetch<DocumentOwnerCount[]>("/documents/owners", options);
+}
+
+/** POST /documents → 201 with the documents the uploads became. */
+export function addDocuments(input: DocumentsInput) {
+  return apiFetch<DocumentFile[]>("/documents", { method: "POST", body: input });
+}
+
+/** DELETE /documents/:id → 204. It leaves any note or report it came with too. */
+export function deleteDocument(id: string) {
+  return apiFetch<void>(`/documents/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** GET /notes?recordType=&recordId= : newest first. */
+export function listNotes(record: { type: RecordType; id: string }, options?: Options) {
+  return apiFetch<Note[]>("/notes", {
+    ...options,
+    query: { recordType: record.type, recordId: record.id },
+  });
+}
+
+/** POST /notes → 201 with the note and its attachments. */
+export function addNote(input: NoteInput) {
+  return apiFetch<Note>("/notes", { method: "POST", body: input });
+}
+
+/** DELETE /notes/:id → 204. 403 unless you wrote it. Its files stay in Documents. */
+export function deleteNote(id: string) {
+  return apiFetch<void>(`/notes/${encodeURIComponent(id)}`, { method: "DELETE" });
 }

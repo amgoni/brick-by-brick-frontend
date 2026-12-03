@@ -4,7 +4,8 @@ import { Search, Users, X } from "lucide-react";
 import Link from "next/link";
 import { useDeferredValue, useState } from "react";
 import { QueryBoundary } from "@/components/data/query-boundary";
-import { EMPLOYMENT, PresenceBadge } from "@/components/staff/staff-status";
+import { PERSON_PARAM, StaffPanel } from "@/components/staff/staff-panel";
+import { EMPLOYMENT } from "@/components/staff/staff-status";
 import { Avatar } from "@/components/ui/avatar";
 import { Tag } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,12 +23,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { EmploymentType, StaffMember } from "@/lib/api/types";
+import { useUrlParam } from "@/hooks/use-url-param";
 import { useStaff } from "@/lib/queries/staff";
 
 /*
  * Tens of people, so the directory loads whole and filters in the browser.
- * Crews aren't listed one by one: they clock in together at the gate, and
- * their foreman stands for them here.
+ * Crews aren't listed one by one: their foreman stands for them here. A
+ * person opens in a drawer, with their notes and documents.
  */
 
 type Filter = "all" | EmploymentType;
@@ -64,6 +66,7 @@ export function StaffDirectory() {
       </InputGroup>
       <QueryBoundary fallback={<DirectorySkeleton />}>
         <Directory query={deferredQuery} onClearSearch={() => setQuery("")} />
+        <StaffPanel />
       </QueryBoundary>
     </>
   );
@@ -87,6 +90,24 @@ function DirectorySkeleton() {
 function matches(person: StaffMember, words: string[]) {
   const text = `${person.name} ${person.role}`.toLowerCase();
   return words.every((word) => text.includes(word));
+}
+
+/** Their name, opening their drawer. A link to it, so it can be opened in a new tab too. */
+function PersonLink({ person }: { person: StaffMember }) {
+  const [, select, hrefWith] = useUrlParam(PERSON_PARAM);
+  return (
+    <a
+      href={hrefWith(person.id)}
+      onClick={(event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+        event.preventDefault();
+        select(person.id);
+      }}
+      className="font-medium hover:underline"
+    >
+      {person.name}
+    </a>
+  );
 }
 
 /** The place, linked to its project when it's a site. */
@@ -156,10 +177,7 @@ function Directory({ query, onClearSearch }: { query: string; onClearSearch: () 
                 >
                   <Avatar name={person.name} />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="flex items-start justify-between gap-3">
-                      <span className="font-medium">{person.name}</span>
-                      <PresenceBadge presence={person.today} />
-                    </span>
+                    <PersonLink person={person} />
                     <span className="text-sm text-ink-2">
                       {person.role} · {EMPLOYMENT[person.employment]}
                     </span>
@@ -189,7 +207,6 @@ function Directory({ query, onClearSearch }: { query: string; onClearSearch: () 
                   <TableHead>Role</TableHead>
                   <TableHead>Type</TableHead>
                   <TableHead>Based at</TableHead>
-                  <TableHead>Today</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -199,7 +216,7 @@ function Directory({ query, onClearSearch }: { query: string; onClearSearch: () 
                       <div className="flex items-center gap-2.5">
                         <Avatar name={person.name} />
                         <div className="min-w-0">
-                          <div className="font-medium">{person.name}</div>
+                          <PersonLink person={person} />
                           {person.phone && (
                             <a
                               href={`tel:${person.phone.replace(/\s/g, "")}`}
@@ -217,9 +234,6 @@ function Directory({ query, onClearSearch }: { query: string; onClearSearch: () 
                     </TableCell>
                     <TableCell className="text-ink-2">
                       <Workplace person={person} />
-                    </TableCell>
-                    <TableCell>
-                      <PresenceBadge presence={person.today} />
                     </TableCell>
                   </TableRow>
                 ))}

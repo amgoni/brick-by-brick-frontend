@@ -15,14 +15,6 @@ export function saveSettings<S extends SettingsSection>(section: S, input: Setti
   return apiFetch<Settings>(`/settings/${section}`, { method: "PUT", body: input });
 }
 
-/** POST /settings/integrations/:key/connect or /disconnect → every setting. */
-export function setIntegration(key: string, connect: boolean) {
-  return apiFetch<Settings>(
-    `/settings/integrations/${encodeURIComponent(key)}/${connect ? "connect" : "disconnect"}`,
-    { method: "POST" },
-  );
-}
-
 /** GET /me/sessions: where you're signed in. */
 export function listSessions(options?: Options) {
   return apiFetch<Session[]>("/me/sessions", options);

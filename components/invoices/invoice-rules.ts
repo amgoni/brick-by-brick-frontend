@@ -22,7 +22,6 @@ export const LIMITS = {
   sendTo: 254,
   clientReference: 40,
   description: 200,
-  unit: 12,
   notes: 1000,
   lines: 50,
   paymentReference: 40,
@@ -47,7 +46,8 @@ export interface LineDraft {
   key: string;
   description: string;
   quantity: string;
-  unit: string;
+  /** One of the company's units of measure (Settings). */
+  unitId: string;
   rate: string;
 }
 
@@ -67,7 +67,7 @@ export interface InvoiceDraft {
   notes: string;
 }
 
-export type LineField = "description" | "quantity" | "unit" | "rate";
+export type LineField = "description" | "quantity" | "unitId" | "rate";
 export type LineErrors = Partial<Record<LineField, string>>;
 
 export type InvoiceErrors = Partial<
@@ -85,13 +85,20 @@ export function newLine(fields: Partial<Omit<LineDraft, "key">> = {}): LineDraft
     key: `line-${lineCount}`,
     description: "",
     quantity: "1",
-    unit: "item",
+    unitId: "",
     rate: "",
     ...fields,
   };
 }
 
-export function emptyDraft(settings: InvoicingSettings, today: string): InvoiceDraft {
+/** A new invoice's lines start in this unit, when the company has it: lump sums are billed by the item. */
+export const DEFAULT_LINE_UNIT = "item";
+
+export function emptyDraft(
+  settings: InvoicingSettings,
+  today: string,
+  defaultUnitId = "",
+): InvoiceDraft {
   return {
     clientId: "",
     projectId: "",
@@ -100,7 +107,7 @@ export function emptyDraft(settings: InvoicingSettings, today: string): InvoiceD
     clientReference: "",
     issuedOn: today,
     paymentTermsDays: String(settings.defaultPaymentTermsDays),
-    lines: [newLine()],
+    lines: [newLine({ unitId: defaultUnitId })],
     chargeVat: settings.chargeVatByDefault,
     retentionRate: String(settings.defaultRetentionRate),
     notes: "",
@@ -120,7 +127,7 @@ export function draftFromInvoice(invoice: InvoiceDetail): InvoiceDraft {
       newLine({
         description: line.description,
         quantity: String(line.quantity),
-        unit: line.unit,
+        unitId: line.unitId,
         rate: String(line.rate),
       }),
     ),
@@ -134,21 +141,15 @@ export function draftFromInvoice(invoice: InvoiceDetail): InvoiceDraft {
 export function sameDraft(a: InvoiceDraft, b: InvoiceDraft): boolean {
   const strip = (draft: InvoiceDraft) => ({
     ...draft,
-    lines: draft.lines.map((line) => [line.description, line.quantity, line.unit, line.rate]),
+    lines: draft.lines.map((line) => [line.description, line.quantity, line.unitId, line.rate]),
   });
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
 }
 
-/**
- * The projects an invoice to this client can be for: the contracts the
- * company builds for it, or, for a buyer, the company's own developments,
- * where the homes are sold.
- */
+/** The projects an invoice to this client can be for: the ones the company builds for it. */
 export function projectsFor(client: Client | undefined, projects: Project[]): Project[] {
   if (!client) return [];
-  return projects.filter((project) =>
-    client.kind === "buyer" ? project.client === null : project.client?.id === client.id,
-  );
+  return projects.filter((project) => project.client?.id === client.id);
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -182,7 +183,7 @@ export function validateInvoice(draft: InvoiceDraft, { today }: { today: string 
     if (!line.description.trim()) found.description = "Describe the line.";
     const quantity = parseNumber(line.quantity);
     if (quantity === null || quantity <= 0) found.quantity = "Enter a quantity above 0.";
-    if (!line.unit.trim()) found.unit = "Enter a unit, such as item or t.";
+    if (!line.unitId) found.unitId = "Choose a unit.";
     if (parseNumber(line.rate) === null) found.rate = "Enter a rate.";
     if (Object.keys(found).length > 0) lines[line.key] = found;
   }
@@ -212,7 +213,7 @@ export function toInvoiceInput(draft: InvoiceDraft): InvoiceInput {
     lines: draft.lines.map((line) => ({
       description: line.description.trim(),
       quantity: parseNumber(line.quantity) ?? 0,
-      unit: line.unit.trim(),
+      unitId: line.unitId,
       rate: parseNumber(line.rate) ?? 0,
     })),
     chargeVat: draft.chargeVat,

@@ -11,6 +11,7 @@ import { InvoiceDocument, type InvoiceDocumentData } from "@/components/invoices
 import {
   addDays,
   DATE_WINDOW_DAYS,
+  DEFAULT_LINE_UNIT,
   draftFromInvoice,
   emptyDraft,
   hasErrors,
@@ -61,7 +62,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useUrlParam } from "@/hooks/use-url-param";
 import { ApiError } from "@/lib/api/client";
-import type { Client, InvoiceDetail, InvoicingSettings, Project } from "@/lib/api/types";
+import type {
+  Client,
+  InvoiceDetail,
+  InvoicingSettings,
+  Project,
+  UnitOfMeasure,
+} from "@/lib/api/types";
 import { formatDate, formatMoney, formatTime, toISODate } from "@/lib/format";
 import { clientQueries } from "@/lib/queries/clients";
 import {
@@ -71,6 +78,7 @@ import {
   useSendInvoice,
 } from "@/lib/queries/invoices";
 import { projectQueries } from "@/lib/queries/projects";
+import { unitQueries } from "@/lib/queries/units";
 import { parseNumber } from "@/lib/utils";
 
 const INVOICES_CRUMB = { label: "Invoices", href: "/invoices" };
@@ -170,9 +178,15 @@ function InvoiceMissing() {
 }
 
 function NewInvoice() {
-  const [{ data: clients }, { data: projects }, { data: settings }] = useSuspenseQueries({
-    queries: [clientQueries.list(), projectQueries.list(), invoiceQueries.settings()],
-  });
+  const [{ data: clients }, { data: projects }, { data: settings }, { data: units }] =
+    useSuspenseQueries({
+      queries: [
+        clientQueries.list(),
+        projectQueries.list(),
+        invoiceQueries.settings(),
+        unitQueries.list(),
+      ],
+    });
   // The page stays mounted after it's left (see AGENTS.md), so once an invoice
   // is created the form starts over for the next one.
   const [round, setRound] = useState(0);
@@ -185,6 +199,7 @@ function NewInvoice() {
       clients={clients}
       projects={projects}
       settings={settings}
+      units={units}
       startClientId={startClientId}
       onCreated={() => setRound((current) => current + 1)}
     />
@@ -193,15 +208,21 @@ function NewInvoice() {
 
 function EditInvoice() {
   const id = useRouteParam("id");
-  const [{ data: clients }, { data: projects }, { data: settings }, { data: invoice }] =
-    useSuspenseQueries({
-      queries: [
-        clientQueries.list(),
-        projectQueries.list(),
-        invoiceQueries.settings(),
-        invoiceQueries.detail(id),
-      ],
-    });
+  const [
+    { data: clients },
+    { data: projects },
+    { data: settings },
+    { data: units },
+    { data: invoice },
+  ] = useSuspenseQueries({
+    queries: [
+      clientQueries.list(),
+      projectQueries.list(),
+      invoiceQueries.settings(),
+      unitQueries.list(),
+      invoiceQueries.detail(id),
+    ],
+  });
   if (invoice.status !== "draft") return <AlreadySent invoice={invoice} />;
   return (
     <BuilderForm
@@ -210,6 +231,7 @@ function EditInvoice() {
       clients={clients}
       projects={projects}
       settings={settings}
+      units={units}
     />
   );
 }
@@ -253,6 +275,8 @@ interface BuilderFormProps {
   clients: Client[];
   projects: Project[];
   settings: InvoicingSettings;
+  /** The company's units, for each line's. */
+  units: UnitOfMeasure[];
   /** For a new invoice: the client to start on (?client=). */
   startClientId?: string | null;
   onCreated?: () => void;
@@ -284,8 +308,6 @@ function withClient(
       : options.length === 1
         ? (options[0]?.id ?? "")
         : "",
-    chargeVat: next?.kind !== "buyer",
-    retentionRate: next?.kind === "buyer" ? "0" : current.retentionRate,
   };
 }
 
@@ -294,9 +316,13 @@ function BuilderForm({
   clients,
   projects,
   settings,
+  units,
   startClientId,
   onCreated,
 }: BuilderFormProps) {
+  const defaultUnitId =
+    (units.find((unit) => unit.symbol === DEFAULT_LINE_UNIT) ?? units[0])?.id ?? "";
+  const symbolOf = (unitId: string) => units.find((unit) => unit.id === unitId)?.symbol ?? "";
   const router = useRouter();
   const save = useSaveInvoice();
   const sendInvoice = useSendInvoice();
@@ -304,7 +330,7 @@ function BuilderForm({
 
   const [draft, setDraft] = useState(() => {
     if (invoice) return draftFromInvoice(invoice);
-    const empty = emptyDraft(settings, today);
+    const empty = emptyDraft(settings, today, defaultUnitId);
     return startClientId && clients.some((entry) => entry.id === startClientId)
       ? withClient(empty, startClientId, { clients, projects })
       : empty;
@@ -357,7 +383,7 @@ function BuilderForm({
   };
 
   const addLine = () => {
-    const line = newLine();
+    const line = newLine({ unitId: defaultUnitId });
     setDraft((current) => ({ ...current, lines: [...current.lines, line] }));
     // The click's render lands before the next frame; then the new line takes the cursor.
     requestAnimationFrame(() => document.getElementById(`${line.key}-description`)?.focus());
@@ -488,7 +514,7 @@ function BuilderForm({
       key: line.key,
       description: line.description,
       quantity: parseNumber(line.quantity) ?? 0,
-      unit: line.unit,
+      unit: symbolOf(line.unitId),
       amount: totals.amounts[index] ?? 0,
     })),
     subtotal: totals.subtotal,
@@ -563,30 +589,19 @@ function BuilderForm({
                   <option value="" disabled>
                     Choose a client
                   </option>
-                  {(["contract", "buyer"] as const).map((kind) => (
-                    <optgroup
-                      key={kind}
-                      label={kind === "contract" ? "Contract clients" : "Property buyers"}
-                    >
-                      {clients
-                        .filter((entry) => entry.kind === kind)
-                        .map((entry) => (
-                          <option key={entry.id} value={entry.id}>
-                            {entry.name}
-                          </option>
-                        ))}
-                    </optgroup>
+                  {clients.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.name}
+                    </option>
                   ))}
                 </Select>
               </Field>
               <Field
                 label="Project"
                 hint={
-                  client?.kind === "buyer"
-                    ? "The development the home is in."
-                    : client && projectOptions.length === 0
-                      ? `No projects for ${client.name}.`
-                      : undefined
+                  client && projectOptions.length === 0
+                    ? `No projects for ${client.name}.`
+                    : undefined
                 }
               >
                 <Select
@@ -720,12 +735,20 @@ function BuilderForm({
                           onValueChange={(value) => updateLine(line.key, "quantity", value)}
                         />
                       </Field>
-                      <Field label="Unit" error={lineErrors.unit}>
-                        <Input
-                          value={line.unit}
-                          maxLength={LIMITS.unit}
-                          onChange={(event) => updateLine(line.key, "unit", event.target.value)}
-                        />
+                      <Field label="Unit" error={lineErrors.unitId}>
+                        <Select
+                          value={line.unitId}
+                          onChange={(event) => updateLine(line.key, "unitId", event.target.value)}
+                        >
+                          <option value="" disabled>
+                            Choose
+                          </option>
+                          {units.map((unit) => (
+                            <option key={unit.id} value={unit.id}>
+                              {unit.symbol}
+                            </option>
+                          ))}
+                        </Select>
                       </Field>
                       <Field label="Rate" error={lineErrors.rate}>
                         <MoneyInput

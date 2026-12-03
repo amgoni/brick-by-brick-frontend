@@ -3,10 +3,12 @@ import type {
   Decision,
   DeliveryInput,
   MaterialRequest,
+  MaterialRequestInput,
   PurchaseOrder,
   PurchaseOrderInput,
   PurchasingSettings,
   StockItem,
+  StockItemInput,
   StockLevel,
   StockLocation,
   StockMovement,
@@ -25,9 +27,14 @@ export function listStock(params: ListStockParams = {}, options?: Options) {
   return apiFetch<StockLevel[]>("/stock", { ...options, query: { ...params } });
 }
 
-/** GET /stock-items: the catalogue. */
+/** GET /stock-items: the catalogue, by name. */
 export function listStockItems(options?: Options) {
   return apiFetch<StockItem[]>("/stock-items", options);
+}
+
+/** POST /stock-items → 201 with the item. 409 if its name or SKU is taken. */
+export function createStockItem(input: StockItemInput) {
+  return apiFetch<StockItem>("/stock-items", { method: "POST", body: input });
 }
 
 /** GET /locations: the yard and the site stores. */
@@ -52,6 +59,11 @@ export function getPurchasingSettings(options?: Options) {
 /** GET /material-requests: waiting ones first. */
 export function listMaterialRequests(options?: Options) {
   return apiFetch<MaterialRequest[]>("/material-requests", options);
+}
+
+/** POST /material-requests → 201 with the request, numbered and waiting for approval. */
+export function createMaterialRequest(input: MaterialRequestInput) {
+  return apiFetch<MaterialRequest>("/material-requests", { method: "POST", body: input });
 }
 
 /** POST /material-requests/:id/approve (or /reject) → the updated request. 409 if already decided. */

@@ -6,7 +6,6 @@ import { QueryBoundary } from "@/components/data/query-boundary";
 import { AddSubcontractor } from "@/components/projects/project-forms";
 import { useProjectId } from "@/components/projects/project-link";
 import { Avatar } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -84,11 +83,6 @@ function Members() {
               {member.leads !== null && ` · leads ${formatNumber(member.leads)} labourers`}
             </ListItemDescription>
           </ListItemContent>
-          {member.onSiteToday ? (
-            <Badge tone="success">On site</Badge>
-          ) : (
-            <Badge tone="neutral">Off site</Badge>
-          )}
         </ListItem>
       ))}
     </List>
@@ -103,7 +97,7 @@ function Subcontractors() {
       <EmptyState
         icon={<Building2 />}
         title="No subcontractors"
-        description="Firms working on this site under contract show here, with today's crew."
+        description="Firms working on this site under contract show here, with what they're contracted for."
         className="py-8"
       />
     );
@@ -118,13 +112,10 @@ function Subcontractors() {
           </ListItemIcon>
           <ListItemContent>
             <ListItemTitle>{subcontractor.name}</ListItemTitle>
-            <ListItemDescription>
-              {subcontractor.trade} · contract {formatMoneyCompact(subcontractor.contractValue)}
-            </ListItemDescription>
+            <ListItemDescription>{subcontractor.trade}</ListItemDescription>
           </ListItemContent>
-          <span className="shrink-0 text-md tabular-nums">
-            <span className="font-medium">{formatNumber(subcontractor.crewToday)}</span>
-            <span className="text-ink-3"> on site</span>
+          <span className="shrink-0 text-md font-medium tabular-nums">
+            {formatMoneyCompact(subcontractor.contractValue)}
           </span>
         </ListItem>
       ))}

@@ -29,7 +29,6 @@ import type {
   PaymentInput,
 } from "@/lib/api/types";
 import { dashboardQueries } from "@/lib/queries/dashboard";
-import { reportQueries } from "@/lib/queries/reports";
 
 export interface InvoiceListFilter {
   status?: InvoiceStatus;
@@ -111,7 +110,6 @@ function settle(queryClient: QueryClient, invoice: InvoiceDetail, { figures = tr
   void queryClient.invalidateQueries({ queryKey: invoiceQueries.lists() });
   void queryClient.invalidateQueries({ queryKey: invoiceQueries.summary().queryKey });
   void queryClient.invalidateQueries({ queryKey: dashboardQueries.all() });
-  void queryClient.invalidateQueries({ queryKey: reportQueries.all() });
 }
 
 /** Save a draft: a new one is created (and numbered); an existing one is replaced. */

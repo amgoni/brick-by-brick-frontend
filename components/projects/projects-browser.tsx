@@ -15,10 +15,10 @@ import { useDeferredValue, useState } from "react";
 import { QueryBoundary } from "@/components/data/query-boundary";
 import { ProjectLink } from "@/components/projects/project-link";
 import {
-  crewLabel,
   describeProjectKind,
   PROJECT_STATUSES,
   PROJECT_TYPES,
+  reportLabel,
   projectKeyDate,
   projectPlace,
   projectStatus,
@@ -385,7 +385,7 @@ function ProjectCard({ project, now }: { project: Project; now: Date }) {
       <div className="flex items-center gap-2.5">
         <Avatar name={project.manager.name} size="sm" />
         <span className="min-w-0 flex-1 truncate text-md">{project.manager.name}</span>
-        <span className="shrink-0 text-sm text-ink-3">{crewLabel(project, now)}</span>
+        <span className="shrink-0 text-sm text-ink-3">{reportLabel(project, now)}</span>
       </div>
     </article>
   );
@@ -505,7 +505,7 @@ const EXPORT_COLUMNS: CsvColumn<Project>[] = [
   { header: "Budget (NGN)", value: (p) => p.budget },
   { header: "Spent (NGN)", value: (p) => p.spent },
   { header: "Billed (NGN)", value: (p) => p.billed },
-  { header: "Crew on site", value: (p) => p.crew?.onSite },
+  { header: "Last report", value: (p) => p.lastReportAt },
 ];
 
 function ExportButton(props: React.ComponentProps<typeof Button>) {

@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { FileUp, Plus } from "lucide-react";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   EMPTY_CLIENT,
@@ -22,7 +22,6 @@ import { Button } from "@/components/ui/button";
 import { Field, focusFirstInvalid } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
-import { Select } from "@/components/ui/select";
 import {
   Sheet,
   SheetBody,
@@ -33,17 +32,12 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { TabNav, TabNavLink } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { ApiError } from "@/lib/api/client";
-import type { ClientKind, ImportResult } from "@/lib/api/types";
+import type { ImportResult } from "@/lib/api/types";
 import { formatCount } from "@/lib/format";
+import { findNavItem } from "@/lib/nav";
 import { clientQueries, useCreateClient, useImportClients } from "@/lib/queries/clients";
-
-export const CLIENT_KINDS: Record<ClientKind, { label: string; plural: string }> = {
-  contract: { label: "Contract client", plural: "Contract clients" },
-  buyer: { label: "Property buyer", plural: "Property buyers" },
-};
 
 export function ClientsHeader() {
   const [adding, setAdding] = useState(false);
@@ -59,7 +53,7 @@ export function ClientsHeader() {
     <>
       <PageHeader
         title="Clients"
-        description="Contract clients and property buyers in one place, with every project, unit, invoice and conversation linked."
+        description={findNavItem("/clients")?.description}
         actions={
           <>
             <Button onClick={() => setImporting(true)}>
@@ -76,24 +70,6 @@ export function ClientsHeader() {
       <AddClientSheet open={adding} onOpenChange={setAdding} />
       <ImportSheet open={importing} onOpenChange={setImporting} />
     </>
-  );
-}
-
-const TABS = [
-  { href: "/clients", label: "Directory" },
-  { href: "/clients/pipeline", label: "Sales pipeline" },
-] as const;
-
-export function ClientsTabs() {
-  const pathname = usePathname();
-  return (
-    <TabNav aria-label="Client sections">
-      {TABS.map((tab) => (
-        <TabNavLink key={tab.href} href={tab.href} active={pathname === tab.href}>
-          {tab.label}
-        </TabNavLink>
-      ))}
-    </TabNav>
   );
 }
 
@@ -172,22 +148,7 @@ function ClientForm({
             onChange={(event) => update("name", event.target.value)}
           />
         </Field>
-        <Field label="Kind" required error={errors.kind}>
-          <Select
-            value={draft.kind}
-            onChange={(event) => update("kind", event.target.value as ClientKind)}
-          >
-            <option value="" disabled>
-              Choose
-            </option>
-            {Object.entries(CLIENT_KINDS).map(([value, kind]) => (
-              <option key={value} value={value}>
-                {kind.label}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Contact" hint="Who to deal with, and their role. Blank for a private buyer.">
+        <Field label="Contact" hint="Who to deal with, and their role. Blank for a private client.">
           <Input
             value={draft.contact}
             maxLength={LIMITS.contact}
@@ -317,8 +278,8 @@ function ImportSheet({
         <SheetHeader>
           <SheetTitle>Import clients</SheetTitle>
           <SheetDescription>
-            From a CSV with a header row: Name, Type (Contract or Buyer), Contact, Email, Phone.
-            Clients already on file, by name or email, are skipped.
+            From a CSV with a header row: Name, Contact, Email, Phone. Clients already on file, by
+            name or email, are skipped.
           </SheetDescription>
         </SheetHeader>
         <SheetBody>

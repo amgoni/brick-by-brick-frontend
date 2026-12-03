@@ -178,13 +178,11 @@ function ProjectForm({ onDone }: { onDone: () => void }) {
               onChange={(event) => update("clientId", event.target.value)}
             >
               <option value="">Own development</option>
-              {clients
-                .filter((client) => client.kind === "contract")
-                .map((client) => (
-                  <option key={client.id} value={client.id}>
-                    {client.name}
-                  </option>
-                ))}
+              {clients.map((client) => (
+                <option key={client.id} value={client.id}>
+                  {client.name}
+                </option>
+              ))}
             </Select>
           </Field>
         </div>

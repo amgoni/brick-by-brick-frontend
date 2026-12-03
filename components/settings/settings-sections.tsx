@@ -2,11 +2,9 @@
 
 import { useSuspenseQueries } from "@tanstack/react-query";
 import { Check, ImageUp, Trash2 } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 import { QueryBoundary } from "@/components/data/query-boundary";
 import { Alert } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -31,19 +29,12 @@ import type {
   FinanceSettings,
   NotificationChannel,
   NotificationRule,
-  SecuritySettings,
   Settings,
   SettingsInput,
 } from "@/lib/api/types";
-import { formatDateTime, formatMonth, formatPercent } from "@/lib/format";
+import { formatMonth, formatPercent } from "@/lib/format";
 import { invoiceQueries } from "@/lib/queries/invoices";
-import {
-  settingsQueries,
-  useEndSession,
-  useSaveSettings,
-  useSessions,
-  useSetIntegration,
-} from "@/lib/queries/settings";
+import { settingsQueries, useSaveSettings } from "@/lib/queries/settings";
 
 /*
  * Each section edits a draft of its own settings and saves them together,
@@ -472,15 +463,9 @@ function Finance() {
         </div>
         <SwitchRow
           title="Charge VAT"
-          description={`At ${vat} on taxable invoices, shown separately on each one. Home sales carry none.`}
+          description={`At ${vat} on taxable invoices, shown separately on each one.`}
           checked={draft.chargeVat}
           onChange={(chargeVat) => set({ chargeVat })}
-        />
-        <SwitchRow
-          title="Deduct withholding tax on supplier bills"
-          description="Deducted at payment and listed on the remittance advice"
-          checked={draft.withholdingTax}
-          onChange={(withholdingTax) => set({ withholdingTax })}
         />
         <div className="border-t border-line px-4.5 py-4">
           <h3 className="text-md font-semibold">Numbering</h3>
@@ -498,76 +483,6 @@ function Finance() {
         </div>
       </Card>
       <SaveBar section={section} onSave={() => section.submit((settings) => settings.finance)} />
-    </>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Approval rules
-// ---------------------------------------------------------------------------
-
-export function ApprovalSettings() {
-  return (
-    <SectionShell>
-      <Approvals />
-    </SectionShell>
-  );
-}
-
-function Approvals() {
-  const { data } = useSuspenseQueries({ queries: [settingsQueries.settings()] })[0];
-  const section = useSection("approvals", {
-    escalateAfter48Hours: data.approvals.escalateAfter48Hours,
-  });
-  const draft = section.draft as SettingsInput["approvals"];
-  return (
-    <>
-      <Card>
-        <CardHeader>
-          <CardTitle>Approval rules</CardTitle>
-          <CardDescription>
-            Who signs off what. The limits come from the roles, set in{" "}
-            <Link href="/users" className="underline">
-              Users &amp; roles
-            </Link>
-            .
-          </CardDescription>
-        </CardHeader>
-        <Table className="min-w-170">
-          <TableHeader>
-            <TableRow>
-              <TableHead>Record</TableHead>
-              <TableHead>When</TableHead>
-              <TableHead>First approver</TableHead>
-              <TableHead>Then</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {data.approvals.rules.map((rule) => (
-              <TableRow key={`${rule.record}-${rule.when}`}>
-                <TableCell className="font-medium">{rule.record}</TableCell>
-                <TableCell className="text-ink-2">{rule.when}</TableCell>
-                <TableCell>{rule.first}</TableCell>
-                <TableCell className="text-ink-2">{rule.then ?? "—"}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        <SwitchRow
-          title="Escalate stalled approvals"
-          description="If nobody acts within 48 hours, the next approver up is notified"
-          checked={draft.escalateAfter48Hours}
-          onChange={(escalateAfter48Hours) => section.update({ escalateAfter48Hours })}
-        />
-      </Card>
-      <SaveBar
-        section={section}
-        onSave={() =>
-          section.submit((settings) => ({
-            escalateAfter48Hours: settings.approvals.escalateAfter48Hours,
-          }))
-        }
-      />
     </>
   );
 }
@@ -658,221 +573,5 @@ function Notifications() {
       </Card>
       <SaveBar section={section} onSave={() => section.submit(pick)} />
     </>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Security
-// ---------------------------------------------------------------------------
-
-const IDLE_CHOICES = [
-  { minutes: 15, label: "After 15 minutes" },
-  { minutes: 30, label: "After 30 minutes" },
-  { minutes: 60, label: "After 1 hour" },
-  { minutes: 240, label: "After 4 hours" },
-  { minutes: 480, label: "After 8 hours" },
-];
-
-export function SecuritySettingsSection() {
-  return (
-    <SectionShell>
-      <Security />
-    </SectionShell>
-  );
-}
-
-function Security() {
-  const { data } = useSuspenseQueries({ queries: [settingsQueries.settings()] })[0];
-  const pick = (settings: Settings): SecuritySettings => {
-    const { usersWithoutTwoStep: _count, ...rest } = settings.security;
-    void _count;
-    return rest;
-  };
-  const section = useSection("security", pick(data));
-  const draft = section.draft as SecuritySettings;
-  const set = (patch: Partial<SecuritySettings>) => section.update(patch);
-  const missing = data.security.usersWithoutTwoStep;
-
-  return (
-    <>
-      <Card>
-        <CardHeader>
-          <CardTitle>Security</CardTitle>
-          <CardDescription>
-            Sign-in rules for everyone, including clients on the portal
-          </CardDescription>
-        </CardHeader>
-        <SwitchRow
-          title="Require 2-step verification"
-          description={`An authenticator app or SMS code at every new sign-in${missing ? ` · ${missing} ${missing === 1 ? "person still needs" : "people still need"} to set it up` : ""}`}
-          checked={draft.requireTwoStep}
-          onChange={(requireTwoStep) => set({ requireTwoStep })}
-        />
-        <SwitchRow
-          title="Company single sign-on"
-          description="Let staff sign in with their work account instead of a password"
-          checked={draft.singleSignOn}
-          onChange={(singleSignOn) => set({ singleSignOn })}
-        />
-        <SwitchRow
-          title="Clock-in only inside the site boundary"
-          description="The field app checks location before recording attendance"
-          checked={draft.geofencedClockIn}
-          onChange={(geofencedClockIn) => set({ geofencedClockIn })}
-        />
-        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line px-4.5 py-3.5">
-          <div className="min-w-0">
-            <label htmlFor="idle" className="text-md font-medium">
-              Sign out after inactivity
-            </label>
-            <div className="text-sm text-ink-3">
-              Applies to the web app; the field app stays signed in on approved phones
-            </div>
-          </div>
-          <Select
-            id="idle"
-            value={String(draft.idleTimeoutMinutes)}
-            onChange={(event) => set({ idleTimeoutMinutes: Number(event.target.value) })}
-            className="w-48"
-          >
-            {IDLE_CHOICES.map((choice) => (
-              <option key={choice.minutes} value={choice.minutes}>
-                {choice.label}
-              </option>
-            ))}
-          </Select>
-        </div>
-      </Card>
-      <SaveBar section={section} onSave={() => section.submit(pick)} />
-      <QueryBoundary
-        fallback={
-          <Card>
-            <ListSkeleton rows={2} />
-          </Card>
-        }
-      >
-        <Sessions />
-      </QueryBoundary>
-    </>
-  );
-}
-
-function Sessions() {
-  const { data: sessions } = useSessions();
-  const end = useEndSession();
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Your active sessions</CardTitle>
-        <CardDescription>
-          Where you&rsquo;re signed in. Sign out anywhere you don&rsquo;t recognise.
-        </CardDescription>
-      </CardHeader>
-      <ul>
-        {sessions.map((session) => (
-          <li
-            key={session.id}
-            className="flex items-center justify-between gap-4 border-t border-line px-4.5 py-3.5"
-          >
-            <div className="min-w-0">
-              <div className="text-md font-medium">
-                {session.device} · {session.location}
-              </div>
-              <div className="text-sm text-ink-3">
-                {session.current
-                  ? `This browser · signed in ${formatDateTime(session.signedInAt)}`
-                  : `Last active ${formatDateTime(session.lastActiveAt)}`}
-              </div>
-            </div>
-            {session.current ? (
-              <Badge tone="success">Current</Badge>
-            ) : (
-              <Button
-                size="sm"
-                loading={end.isPending && end.variables === session.id}
-                onClick={() =>
-                  end.mutate(session.id, {
-                    onSuccess: () => toast.success(`Signed out of ${session.device}`),
-                    onError: (error) =>
-                      toast.error("It wasn't signed out", {
-                        description: error instanceof ApiError ? error.message : "Try again.",
-                      }),
-                  })
-                }
-              >
-                Sign out
-              </Button>
-            )}
-          </li>
-        ))}
-      </ul>
-    </Card>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Integrations
-// ---------------------------------------------------------------------------
-
-export function IntegrationSettings() {
-  return (
-    <SectionShell>
-      <Integrations />
-    </SectionShell>
-  );
-}
-
-function Integrations() {
-  const { data } = useSuspenseQueries({ queries: [settingsQueries.settings()] })[0];
-  const toggle = useSetIntegration();
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Integrations</CardTitle>
-        <CardDescription>
-          The services Brick By Brick sends to and reads from. Connecting is recorded here; the
-          connections themselves come with the backend.
-        </CardDescription>
-      </CardHeader>
-      <ul>
-        {data.integrations.map((integration) => (
-          <li
-            key={integration.key}
-            className="flex flex-wrap items-center justify-between gap-4 border-t border-line px-4.5 py-3.5"
-          >
-            <div className="min-w-0 flex-[1_1_16rem]">
-              <div className="text-md font-medium">{integration.name}</div>
-              <div className="text-sm text-ink-3">{integration.description}</div>
-            </div>
-            <span className="flex items-center gap-2">
-              <Badge tone={integration.connected ? "success" : "neutral"}>
-                {integration.connected ? "Connected" : "Not connected"}
-              </Badge>
-              <Button
-                size="sm"
-                loading={toggle.isPending && toggle.variables?.key === integration.key}
-                onClick={() =>
-                  toggle.mutate(
-                    { key: integration.key, connect: !integration.connected },
-                    {
-                      onSuccess: () =>
-                        toast.success(
-                          `${integration.name} ${integration.connected ? "disconnected" : "connected"}`,
-                        ),
-                      onError: (error) =>
-                        toast.error("Nothing changed", {
-                          description: error instanceof ApiError ? error.message : "Try again.",
-                        }),
-                    },
-                  )
-                }
-              >
-                {integration.connected ? "Disconnect" : "Connect"}
-              </Button>
-            </span>
-          </li>
-        ))}
-      </ul>
-    </Card>
   );
 }

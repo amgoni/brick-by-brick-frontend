@@ -10,16 +10,12 @@ import {
   hasErrors,
   LIMITS,
   toIssueInput,
-  toReportInput,
   toSiteDetailsInput,
   toSubcontractorInput,
   validateIssue,
-  validateReport,
   validateSiteDetails,
   validateSubcontractor,
-  WEATHER,
   type IssueDraft,
-  type ReportDraft,
   type SiteDetailsDraft,
   type SubcontractorDraft,
 } from "@/components/projects/project-rules";
@@ -37,18 +33,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, focusFirstInvalid } from "@/components/ui/field";
-import { Input, MoneyInput, NumberInput } from "@/components/ui/input";
+import { Input, MoneyInput } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import {
-  Sheet,
-  SheetBody,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
@@ -59,7 +45,6 @@ import { peopleQueries } from "@/lib/queries/people";
 import {
   projectQueries,
   useAddSubcontractor,
-  useFileSiteReport,
   useLogIssue,
   useUpdateSiteDetails,
 } from "@/lib/queries/projects";
@@ -511,160 +496,6 @@ function SubcontractorForm({ onDone }: { onDone: () => void }) {
           Add subcontractor
         </Button>
       </DialogFooter>
-    </form>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Daily report
-// ---------------------------------------------------------------------------
-
-/**
- * The day's report from the office: the same report the field app files from
- * site. Photos come with file storage.
- */
-export function DailyReportSheet({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const file = useFileSiteReport();
-  return (
-    <Sheet open={open} onOpenChange={(next) => (file.isPending ? undefined : onOpenChange(next))}>
-      <SheetContent>
-        <SheetHeader>
-          <SheetTitle>Daily report</SheetTitle>
-          <SheetDescription>
-            The day on site: who was there, the weather, what got done.
-          </SheetDescription>
-        </SheetHeader>
-        <QueryBoundary fallback={<FormSkeleton rows={5} />}>
-          <ReportForm file={file} onDone={() => onOpenChange(false)} />
-        </QueryBoundary>
-      </SheetContent>
-    </Sheet>
-  );
-}
-
-function ReportForm({
-  file,
-  onDone,
-}: {
-  file: ReturnType<typeof useFileSiteReport>;
-  onDone: () => void;
-}) {
-  const id = useProjectId();
-  const [{ data: project }] = useSuspenseQueries({ queries: [projectQueries.detail(id)] });
-  const [draft, setDraft] = useState<ReportDraft>({
-    title: "",
-    crewOnSite: project.crew ? String(project.crew.onSite) : "",
-    weather: "",
-    hoursLost: "0",
-    summary: "",
-  });
-  const [errors, setErrors] = useState<Partial<Record<keyof ReportDraft, string>>>({});
-  const [refusal, setRefusal] = useState<string | null>(null);
-  const form = useRef<HTMLFormElement>(null);
-
-  const set = <K extends keyof ReportDraft>(key: K, value: ReportDraft[K]) => {
-    setDraft((current) => ({ ...current, [key]: value }));
-    setErrors((current) => (current[key] ? { ...current, [key]: undefined } : current));
-  };
-
-  const submit = (event: React.FormEvent) => {
-    event.preventDefault();
-    setRefusal(null);
-    const found = validateReport(draft);
-    if (hasErrors(found)) {
-      setErrors(found);
-      focusFirstInvalid(form.current ?? document);
-      return;
-    }
-    file.mutate(toReportInput(project.id, draft), {
-      onSuccess: (report) => {
-        onDone();
-        toast.success(`Daily report filed for ${report.project.name}`, {
-          description: report.title,
-        });
-      },
-      onError: (error) => setRefusal(refusedWith(error, "The report wasn't filed. Try again.")),
-    });
-  };
-
-  return (
-    <form ref={form} onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
-      <SheetBody>
-        <Field label="What the day was about" required error={errors.title}>
-          <Input
-            value={draft.title}
-            maxLength={LIMITS.reportTitle}
-            placeholder="Level 6 slab formwork"
-            onChange={(event) => set("title", event.target.value)}
-          />
-        </Field>
-        <div className="grid gap-4 sm:grid-cols-3">
-          <Field
-            label="Crew on site"
-            required
-            error={errors.crewOnSite}
-            hint={project.crew ? `${project.crew.rostered} rostered` : undefined}
-          >
-            <NumberInput
-              value={draft.crewOnSite}
-              onValueChange={(value) => set("crewOnSite", value)}
-            />
-          </Field>
-          <Field label="Weather" required error={errors.weather}>
-            <Select value={draft.weather} onChange={(event) => set("weather", event.target.value)}>
-              <option value="" disabled>
-                Choose
-              </option>
-              {WEATHER.map((weather) => (
-                <option key={weather} value={weather}>
-                  {weather}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Hours lost" required error={errors.hoursLost}>
-            <NumberInput
-              value={draft.hoursLost}
-              onValueChange={(value) => set("hoursLost", value)}
-              suffix="h"
-            />
-          </Field>
-        </div>
-        <Field
-          label="Summary"
-          required
-          error={errors.summary}
-          hint={`${draft.summary.length} of ${LIMITS.summary} characters`}
-        >
-          <Textarea
-            rows={6}
-            value={draft.summary}
-            maxLength={LIMITS.summary}
-            placeholder="What got done, what held it up, what tomorrow needs"
-            onChange={(event) => set("summary", event.target.value)}
-          />
-        </Field>
-        <Alert tone="info">Photos are added from the field app once file storage arrives.</Alert>
-        {refusal && (
-          <Alert tone="danger" role="alert" title="The report wasn't filed">
-            {refusal}
-          </Alert>
-        )}
-      </SheetBody>
-      <SheetFooter>
-        <SheetClose asChild>
-          <Button disabled={file.isPending}>Cancel</Button>
-        </SheetClose>
-        <Button type="submit" variant="primary" loading={file.isPending}>
-          File report
-        </Button>
-      </SheetFooter>
     </form>
   );
 }
